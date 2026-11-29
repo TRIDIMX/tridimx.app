@@ -291,5 +291,5 @@ module.exports = function createImporter(store, getDb) {
     }
     return false;
   }
-  return { handle, analyze, parseText, parseXml };
+  return { handle, analyze, parseText, parseXml, pdfLines };
 };

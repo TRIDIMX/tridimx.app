@@ -1142,3 +1142,44 @@ a.plink{text-decoration:none;color:inherit}
 .bi-parts>div:first-child{border-top:0}.bi-parts small{color:var(--muted);white-space:nowrap}.bi-parts b{text-align:right}
 .bi-src{display:flex;align-items:center;gap:8px;margin:-6px 0 14px;padding:8px 12px;border-radius:10px;background:var(--orange-soft);font-size:12.5px}
 .bi-src svg{width:16px;height:16px;color:var(--orange);flex:none}.bi-src a{color:var(--navy);font-weight:700}
+
+/* v6.8 · conceptos legibles en factura + cobro del proyecto */
+.modal .imp-conc{flex-shrink:0;min-height:72px;max-height:260px}
+.imp-conc>div>span{white-space:normal;line-height:1.4}
+.pc-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.pc-sum>div{border:1px solid var(--line-2);border-radius:10px;padding:8px 10px}
+.pc-sum small{display:block;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.pc-sum b{font-size:14px}
+.pc-list{margin-top:10px;display:flex;flex-direction:column}
+.pc-it{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line-2)}
+.pc-it>span{flex:1;min-width:0;display:flex;flex-direction:column}
+.pc-it>span b{font-size:13px}
+.pc-it>span small{font-size:11.5px;color:var(--muted)}
+.kv .cob-pill{margin-top:4px;align-self:flex-start}
+.pc-it .cob-pill,.kv .cob-pill{flex:none;width:auto;display:inline-flex}
+.pc-it .btn{flex:none}
+
+/* v6.9 · Registro de pago */
+.rp-drop{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;border:2px dashed var(--line);border-radius:16px;padding:34px 18px;cursor:pointer;color:var(--muted);transition:.15s;outline:none}
+.rp-drop b{color:var(--ink);font-size:15px}.rp-drop small{line-height:1.6}
+.rp-drop:hover,.rp-drop:focus,.rp-drop.over{border-color:var(--teal,#2EC4A5);background:#f0fbf8}
+.rp-drop.busy{opacity:.6;pointer-events:none;animation:rpPulse 1.2s infinite}
+@keyframes rpPulse{50%{background:#f0fbf8}}
+.rp-drop kbd{font:600 11px/1 inherit;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:2px 5px;background:#fff}
+.rp-leido{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.rp-leido span{border:1px solid var(--line-2);border-radius:10px;padding:6px 10px;display:flex;flex-direction:column;min-width:0}
+.rp-leido small{font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.rp-leido b{font-size:12.5px;font-weight:600}
+.rp-info{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:6px}
+.rp-info>div{border:1px solid var(--line-2);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:3px;align-items:flex-start}
+.rp-info small{font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.rp-info b.neg{color:#be1e1e}
+@media (max-width:640px){.rp-info{grid-template-columns:1fr 1fr}}
+
+/* v6.9.1 · arrastrar/pegar foto del concepto */
+.tq-photo{border:1.5px dashed transparent;border-radius:14px;padding:6px;margin:-6px;transition:.15s}
+.tq-photo.over{border-color:var(--teal,#2EC4A5);background:#f0fbf8}
+.tq-photo.over .tq-photo-prev{border-color:var(--teal,#2EC4A5)}
+.tq-photo-prev{cursor:pointer}
+.tq-photo-side{display:flex;flex-direction:column;gap:6px}
+.tq-photo-side kbd{font:600 10.5px/1 inherit;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 4px;background:#fff}

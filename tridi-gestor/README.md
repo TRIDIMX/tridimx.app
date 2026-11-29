@@ -1,5 +1,26 @@
 # TRIDI MX · Gestor (v6.6)
 
+## Novedades v6.9.1
+- Presupuesto → foto del concepto: ahora se puede **arrastrar y soltar** la imagen, **pegarla con Ctrl+V** o hacer clic en el recuadro (además de «Elegir imagen»).
+
+## Novedades v6.9 — Registro de pago con comprobante
+- Cobranza → botón **«Registrar pago»**: sube el comprobante (PDF del banco o captura PNG/JPG). Se puede arrastrar o pegar con Ctrl+V.
+- PDF con texto: lectura directa. Capturas: OCR con Tesseract (español), corre en el servidor, sin costo ni API externa.
+- Extrae monto, fecha, clave de rastreo, referencia, concepto, ordenante, beneficiario y banco.
+- Sugiere a qué ligarlo (folio de presupuesto o código PRY en el concepto, cliente por nombre del ordenante, monto = saldo): cuentas de Cobranza, facturas pendientes o presupuestos aún no en Cobranza (se agregan solos).
+- Pagos parciales; tipo anticipo / pago / liquidación automático; aviso de duplicado por clave de rastreo.
+- Factura ligada a presupuesto: el pago va a su cuenta de Cobranza y la factura se marca liquidada al quedar en $0. Factura suelta: guarda sus pagos (estado «Pago parcial» / «Liquidada»).
+- Fiscal recibe cada pago una sola vez. PPD: marca «REP pendiente» (Fase 3).
+- El comprobante queda guardado y se descarga desde el pago.
+- Nuevas dependencias: tesseract.js + @tesseract.js-data/spa (incluidas en package-lock; `npm ci` las instala).
+
+## Novedades v6.8
+- Facturas: el cuadro de conceptos ya se ve completo (antes se encogía y no se leía).
+- Proyectos → Datos comerciales: estado de cobro real del proyecto (Total, Cobrado, Por cobrar, estado Pendiente / Pago parcial / Pagado / Vencido) con desglose:
+  - Presupuestos ligados (desde el proyecto o desde el presupuesto): usa Cobranza si está ahí; si no, las facturas liquidadas ligadas a ese presupuesto. Botón «A Cobranza».
+  - Facturas emitidas ligadas al proyecto (sin duplicar las del presupuesto). Botón «Ver».
+  - Facturas importadas dentro del proyecto que aún no están en Facturas: cuentan como pendientes; botón «Registrar» para darlas de alta y marcarlas liquidadas.
+
 ## Novedades v6.7 — Importar presupuestos anteriores (PDF)
 - Presupuesto → botón **«Importar PDF anterior»** (presupuestos hechos en Google Sheets u otro sistema).
 - Extrae folio, revisión, fecha, vigencia, cliente, proyecto, conceptos (unidad, cantidad, precio, importe), notas, IVA y retención ISR.

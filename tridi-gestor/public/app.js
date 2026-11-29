@@ -577,7 +577,42 @@ function openResult(it) {
 const isSchema2 = () => ((Store.data && Store.data.schema) || 1) >= 2;
 const projectsOf = cid => Store.data.proyectos.filter(p => p.clienteId === cid);
 /* Saldo pendiente = suma de los presupuestos vinculados a los proyectos (separado por moneda) */
-function projSaldo(p) { const t = { MXN: 0, USD: 0, n: 0 }; projBudgets(p).forEach(b => { const st = cobState(b.id); if (!st || st.estado === 'cancelado') return; t[b.moneda === 'USD' ? 'USD' : 'MXN'] += Math.max(0, st.saldo); t.n++; }); return t; }
+/* Estado de cobro del proyecto: presupuestos (Cobranza o facturas ligadas) + facturas emitidas sueltas + facturas importadas en el proyecto sin registrar */
+function projCobro(p) {
+  const items = [], facs = Store.data.facturas || [];
+  const buds = projBudgets(p);
+  const budIds = new Set(buds.map(b => b.id));
+  buds.forEach(b => {
+    const st = cobState(b.id), fl = facs.filter(f => f.presupuestoId === b.id && f.tipo !== 'recibida' && f.estado !== 'cancelada');
+    if (st) { if (st.estado === 'cancelado') return; items.push({ k: 'bud', id: b.id, l: b.folio || 'Presupuesto', total: st.total, pagado: st.pagado, moneda: st.moneda, estado: st.estado, src: 'En Cobranza' }); return; }
+    const total = r2(b.total), pagado = r2(Math.min(total, fl.reduce((a, f) => a + facPaid(f), 0)));
+    items.push({ k: 'bud', id: b.id, l: b.folio || 'Presupuesto', total, pagado, moneda: b.moneda || 'MXN', estado: pagado >= total - 0.009 ? 'pagado' : pagado > 0 ? 'parcial' : 'pendiente', src: fl.length ? `${fl.length} factura${fl.length > 1 ? 's' : ''} ligada${fl.length > 1 ? 's' : ''}` : 'No está en Cobranza' });
+  });
+  const uuids = new Set(facs.map(f => String(f.uuid || '').toUpperCase()).filter(Boolean));
+  facs.filter(f => f.proyectoId === p.id && f.tipo !== 'recibida' && f.estado !== 'cancelada' && !(f.presupuestoId && budIds.has(f.presupuestoId))).forEach(f => {
+    const total = r2(f.total), pagado = Math.min(total, facPaid(f));
+    items.push({ k: 'fac', id: f.id, l: 'Factura ' + (f.folio || (f.uuid || '').slice(0, 8)), total, pagado, moneda: f.moneda || 'MXN', estado: pagado >= total - 0.009 ? 'pagado' : pagado > 0 ? 'parcial' : 'pendiente', src: 'Facturas' });
+  });
+  (p.documentos || []).filter(dc => /factura/i.test(dc.tipo || '') && !/recibida/i.test(dc.tipo || '') && dc.total != null && !(dc.uuid && uuids.has(String(dc.uuid).toUpperCase()))).forEach(dc => {
+    items.push({ k: 'doc', id: dc.id, l: 'Factura ' + (dc.folio || (dc.uuid || '').slice(0, 8) || dc.nombre), total: r2(dc.total), pagado: 0, moneda: dc.moneda || 'MXN', estado: 'pendiente', src: 'Sin registrar en Facturas', doc: dc });
+  });
+  const t = { MXN: 0, USD: 0, n: items.length, items, total: 0, pagado: 0 };
+  items.forEach(x => { const s = Math.max(0, r2(x.total - x.pagado)); t[x.moneda === 'USD' ? 'USD' : 'MXN'] += s; t.total += x.total; t.pagado += x.pagado; });
+  t.estado = !items.length ? 'none' : items.some(x => x.estado === 'vencido') ? 'vencido' : t.MXN + t.USD <= 0.009 ? 'pagado' : t.pagado > 0 ? 'parcial' : 'pendiente';
+  return t;
+}
+const projSaldo = p => projCobro(p);
+/* Registrar en Facturas una factura que se importó dentro del proyecto */
+async function registerProjFactura(p, dc, onDone) {
+  try {
+    toast('Leyendo factura…');
+    const res = await fetch('/api/docs/' + encodeURIComponent(dc.id), { credentials: 'same-origin' });
+    if (!res.ok) throw new Error('No se encontró el archivo original');
+    const blob = await res.blob(), r = await analyzeFile(new File([blob], dc.nombre || 'factura.xml', { type: blob.type }));
+    r.forceProyectoId = p.id; r.forceClienteId = p.clienteId || '';
+    facturaReview(r, onDone);
+  } catch (e) { toast(e.message, true); }
+}
 function clientSaldo(cid) { const t = { MXN: 0, USD: 0, n: 0 }; projectsOf(cid).forEach(p => { const x = projSaldo(p); t.MXN += x.MXN; t.USD += x.USD; t.n += x.n; }); return t; }
 const fmtSaldo = t => (t.USD && !t.MXN ? `US$${AGIS_money(t.USD)}` : MXN.format(t.MXN) + (t.USD ? ` + US$${AGIS_money(t.USD)}` : ''));
 const saldoOf = cid => { const t = clientSaldo(cid); return t.MXN + t.USD; };
@@ -2279,7 +2314,7 @@ function projIncidents(p) {
   }));
   return out;
 }
-const projBudgets = p => (p.presupuestoIds || []).map(id => Store.data.presupuestos.find(b => b.id === id)).filter(Boolean);
+const projBudgets = p => { const ids = p.presupuestoIds || []; return [...ids.map(id => Store.data.presupuestos.find(b => b.id === id)).filter(Boolean), ...Store.data.presupuestos.filter(b => p.id && b.proyectoId === p.id && !ids.includes(b.id))]; };
 /* Semáforo: rojo atrasado · ámbar riesgo · verde en tiempo · gris sin iniciar/pausado */
 function projHealth(p) {
   if (p.estatus === 'cerrado') return { k: 'ok', l: 'Cerrado' };
@@ -2425,7 +2460,7 @@ function renderProjectDetail(stage, p) {
         <div class="card">
           <div class="card-h"><h2>Presupuestos</h2>${buds.length ? `<b class="mono">$${AGIS_money(budTotal)}</b>` : ''}</div>
           <div class="plinks">${buds.length ? buds.map(b => `<div class="plink"${can('presupuesto') ? ` data-bud="${b.id}"` : ''}>${ICON.cash}<span><b>${esc(b.folio || 'Sin folio')}</b><small>${fmtDate(b.fecha)} · $${AGIS_money(b.total)} ${esc(b.moneda || '')}</small></span>${canEdit ? `<button class="icon-btn danger" data-budunlink="${b.id}" title="Desvincular">${ICON.unlink}</button>` : ''}</div>`).join('') : '<p class="meta-line">Sin presupuestos ligados.</p>'}</div>
-          ${canEdit && Store.data.presupuestos.some(b => !(p.presupuestoIds || []).includes(b.id)) ? `<select class="input" id="budLink" style="margin-top:10px"><option value="">Vincular presupuesto (adicional, revisión)…</option>${Store.data.presupuestos.filter(b => !(p.presupuestoIds || []).includes(b.id)).map(b => `<option value="${b.id}">${esc(b.folio)} · ${esc(b.clienteNombre || '')}</option>`).join('')}</select>` : ''}
+          ${canEdit && Store.data.presupuestos.some(b => !buds.includes(b)) ? `<select class="input" id="budLink" style="margin-top:10px"><option value="">Vincular presupuesto (adicional, revisión)…</option>${Store.data.presupuestos.filter(b => !buds.includes(b)).map(b => `<option value="${b.id}">${esc(b.folio)} · ${esc(b.clienteNombre || '')}</option>`).join('')}</select>` : ''}
         </div>
         ${(p.pendientes || []).length ? `<div class="pend-box">${ICON.edit}<span><b>Por completar:</b> ${esc(p.pendientes.join(', '))}. Edita el proyecto para llenarlos.</span></div>` : ''}
         ${(p.documentos || []).length ? `<div class="card">
@@ -2436,8 +2471,10 @@ function renderProjectDetail(stage, p) {
           <div class="card-h"><h2>Datos comerciales</h2></div>
           <div class="kv">
             <div><span>Origen</span><b>${esc(p.origen || '—')}</b></div>
-            <div><span>Saldo pendiente</span><b class="${projSaldo(p).n ? '' : 'muted'}">${fmtSaldo(projSaldo(p))}</b><small class="meta-line">${projSaldo(p).n ? `Suma de ${projSaldo(p).n} presupuesto${projSaldo(p).n === 1 ? '' : 's'} vinculado${projSaldo(p).n === 1 ? '' : 's'}` : 'Sin presupuestos vinculados'}</small></div>
+            ${(() => { const t = projCobro(p); if (!t.n) return `<div><span>Saldo pendiente</span><b class="muted">$0.00</b><small class="meta-line">Sin presupuestos ni facturas ligados</small></div>`; return `<div><span>Saldo pendiente</span><b>${fmtSaldo(t)}</b>${cobPill(t.estado)}</div>`; })()}
           </div>
+          ${(() => { const t = projCobro(p); if (!t.n) return ''; return `<div class="pc-sum"><div><small>Total</small><b>$${AGIS_money(t.total)}</b></div><div><small>Cobrado</small><b>$${AGIS_money(t.pagado)}</b></div><div><small>Por cobrar</small><b>$${AGIS_money(t.MXN + t.USD)}</b></div></div>
+          <div class="pc-list">${t.items.map(x => `<div class="pc-it"><span><b>${esc(x.l)}</b><small>${esc(x.src)} · $${AGIS_money(x.pagado)} de $${AGIS_money(x.total)} ${esc(x.moneda)}</small></span>${cobPill(x.estado)}${x.k === 'doc' && can('cobranza') ? `<button class="btn sm ghost" data-regfac="${esc(x.id)}">Registrar</button>` : x.k === 'bud' && can('cobranza') && x.src === 'No está en Cobranza' ? `<button class="btn sm ghost" data-tocob="${esc(x.id)}">A Cobranza</button>` : x.k === 'fac' && can('cobranza') ? `<button class="btn sm ghost" data-openfac="${esc(x.id)}">Ver</button>` : ''}</div>`).join('')}</div>`; })()}
           ${+p.saldo > 0 ? `<p class="meta-line" style="margin:10px 0 0">Saldo capturado antes de la migración: ${MXN.format(p.saldo)} (solo referencia; se conciliará en Cobranza).</p>` : ''}
         </div>
         <div class="card">
@@ -2485,8 +2522,12 @@ function renderProjectDetail(stage, p) {
     }
     const cd = e.target.closest('[data-card]'); if (cd && can('actividades')) { const { col, card } = findCard(cd.dataset.card); if (card) cardForm(card, col.id); return; }
     const rp = e.target.closest('[data-rep]'); if (rp) return openReport(rp.dataset.rep);
-    const ul = e.target.closest('[data-budunlink]'); if (ul) { e.stopPropagation(); p.presupuestoIds = (p.presupuestoIds || []).filter(x => x !== ul.dataset.budunlink); return save(); }
+    const ul = e.target.closest('[data-budunlink]'); if (ul) { e.stopPropagation(); p.presupuestoIds = (p.presupuestoIds || []).filter(x => x !== ul.dataset.budunlink); const ub = Store.data.presupuestos.find(x => x.id === ul.dataset.budunlink); if (ub && ub.proyectoId === p.id) { ub.proyectoId = ''; Store.save('presupuestos'); } return save(); }
     const bd = e.target.closest('[data-bud]'); if (bd) return openBudget(bd.dataset.bud);
+    const rerender = () => { if (PS.view === 'detail' && PS.id === p.id && current === 'proyectos') renderProyectos($('#stage')); };
+    const rf = e.target.closest('[data-regfac]'); if (rf) { const dc = (p.documentos || []).find(x => x.id === rf.dataset.regfac); if (dc) registerProjFactura(p, dc, rerender); return; }
+    const tc = e.target.closest('[data-tocob]'); if (tc) { addToCobranza(tc.dataset.tocob); toast('Presupuesto agregado a Cobranza'); return rerender(); }
+    const of = e.target.closest('[data-openfac]'); if (of) return facturaDetail(of.dataset.openfac, rerender);
   });
   root.addEventListener('change', e => {
     if (e.target.id === 'budLink' && e.target.value) { (p.presupuestoIds = p.presupuestoIds || []).push(e.target.value); const b = Store.data.presupuestos.find(x => x.id === e.target.value); if (b && !b.proyectoId) { b.proyectoId = p.id; Store.save('presupuestos'); } return save(); }
@@ -2653,7 +2694,7 @@ function renderCobranza(stage) {
   <section class="panel" id="cobranza">
     <div class="view-head">
       <div><h1>Cobranza</h1><p>Pagos y anticipos por presupuesto, facturas emitidas y recibidas, saldos pendientes y cuentas vencidas.</p></div>
-      <div class="actions"><button class="btn" data-act="cexport">${ICON.download}Exportar</button><button class="btn" data-act="cfimport">${ICON.receipt}Importar facturas</button><button class="btn primary" data-act="cadd">${ICON.plus}Agregar presupuesto</button></div>
+      <div class="actions"><button class="btn" data-act="cexport">${ICON.download}Exportar</button><button class="btn" data-act="cfimport">${ICON.receipt}Importar facturas</button><button class="btn" data-act="cadd">${ICON.plus}Agregar presupuesto</button><button class="btn primary" data-act="cpago">${ICON.cash}Registrar pago</button></div>
     </div>
     <div class="seg cob-view" id="cbView"><button data-cbview="cuentas">Cuentas por presupuesto</button><button data-cbview="facturas">Facturas</button></div>
     <div id="cbFact"></div>
@@ -2674,6 +2715,7 @@ function renderCobranza(stage) {
     const fr = e.target.closest('[data-fid]'); if (fr) return facturaDetail(fr.dataset.fid);
     const a = e.target.closest('[data-act]')?.dataset.act;
     if (a === 'cfimport') return importFacturasPick();
+    if (a === 'cpago') return pagoStart();
     if (a === 'cadd') return pickBudgetForCobranza();
     if (a === 'cexport') return exportCobranza();
     const row = e.target.closest('[data-cbid]'); if (row) return cobDetail(row.dataset.cbid);
@@ -2755,7 +2797,8 @@ function cobDetail(bid) {
     const st = cobState(bid);
     return (st.c.pagos || []).length ? `<div class="cob-pagos">${st.c.pagos.slice().sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))).map(p => `
       <div class="cob-pago"><span class="cob-pi">${ICON.cash.replace('width="20" height="20"', 'width="16" height="16"')}</span>
-        <span class="cob-pt"><b>$${AGIS_money(p.monto)} · ${esc(TIPOS_PAGO[p.tipo] || 'Pago')}</b><small>${fmtDate(p.fecha)} · ${esc(p.forma || '')}${p.ref ? ' · Ref. ' + esc(p.ref) : ''}${p.nota ? ' · ' + esc(p.nota) : ''}</small></span>
+        <span class="cob-pt"><b>$${AGIS_money(p.monto)} · ${esc(TIPOS_PAGO[p.tipo] || 'Pago')}</b><small>${fmtDate(p.fecha)} · ${esc(p.forma || '')}${p.rastreo ? ' · Rastreo ' + esc(p.rastreo) : ''}${p.ref ? ' · Ref. ' + esc(p.ref) : ''}${p.nota ? ' · ' + esc(p.nota) : ''}</small></span>
+        ${p.docId ? `<a class="icon-btn" href="/api/docs/${esc(p.docId)}" title="Ver comprobante">${ICON.download}</a>` : ''}
         ${st.c.metodo === 'PPD' ? `<span class="chip ${p.rep ? 'ok' : 'warn'}">${p.rep ? 'REP emitido' : 'REP pendiente'}</span>` : ''}
         <button type="button" class="icon-btn" data-pedit="${p.id}" title="Editar">${ICON.edit}</button><button type="button" class="icon-btn danger" data-pdel="${p.id}" title="Eliminar">${ICON.trash}</button></div>`).join('')}</div>`
       : '<p class="meta-line">Aún no hay pagos registrados.</p>';
@@ -2790,7 +2833,7 @@ function cobDetail(bid) {
         if (e.target.closest('[data-padd]')) return pagoForm(bid, null, redraw);
         const pe = e.target.closest('[data-pedit]'); if (pe) return pagoForm(bid, pe.dataset.pedit, redraw);
         const pd = e.target.closest('[data-pdel]');
-        if (pd) { if (!await confirmDialog('Eliminar pago', '¿Eliminar este pago registrado?')) return; const c = cobMap()[bid]; c.pagos = c.pagos.filter(p => p.id !== pd.dataset.pdel); Store.save('cobranza'); redraw(); return; }
+        if (pd) { if (!await confirmDialog('Eliminar pago', '¿Eliminar este pago registrado?')) return; const c = cobMap()[bid]; c.pagos = c.pagos.filter(p => p.id !== pd.dataset.pdel); Store.save('cobranza'); syncBudgetFacturas(bid); redraw(); return; }
         if (e.target.closest('[data-copen]')) { close(); return openBudget(bid); }
         if (e.target.closest('[data-cdel]')) {
           if (!await confirmDialog('Quitar de Cobranza', 'Se borrarán también sus pagos registrados. El presupuesto no se elimina.', 'Quitar')) return;
@@ -2827,7 +2870,7 @@ function pagoForm(bid, pid, onDone) {
         const rec = { fecha, monto, tipo: f('tipo').value, forma: f('forma').value, ref: f('ref').value.trim(), nota: f('nota').value.trim(), rep: f('rep') ? f('rep').checked : !!p.rep, by: ME.username, at: new Date().toISOString() };
         c.pagos = c.pagos || [];
         if (pid) { const i = c.pagos.findIndex(x => x.id === pid); c.pagos[i] = { ...c.pagos[i], ...rec }; } else c.pagos.push({ id: uid(), ...rec });
-        Store.save('cobranza'); close(); toast('Pago guardado'); onDone && onDone();
+        Store.save('cobranza'); syncBudgetFacturas(bid); close(); toast('Pago guardado'); onDone && onDone();
       };
     }
   });
@@ -3691,7 +3734,7 @@ function importFinanzas() {
 const FAC_EST = { pendiente: { l: 'Pendiente de cobro', lr: 'Por pagar', c: '#b45309', bg: '#fff4e5' }, pagada: { l: 'Liquidada', lr: 'Pagada', c: '#15803d', bg: '#ecfdf3' }, cancelada: { l: 'Cancelada', lr: 'Cancelada', c: '#9aa1ad', bg: '#f5f6f8' } };
 const FB = { view: 'cuentas', tab: 'pendientes', q: '' };
 const facLinked = f => !!(f.presupuestoId || f.proyectoId || f.clienteId || f.proveedorId);
-const facPill = f => { const e = FAC_EST[f.estado] || FAC_EST.pendiente; return `<span class="cob-pill" style="--cc:${e.c};--cb:${e.bg}">${f.tipo === 'recibida' ? e.lr : e.l}</span>`; };
+const facPill = f => { if (f.estado === 'pendiente' && (f.pagos || []).length) return cobPill('parcial'); const e = FAC_EST[f.estado] || FAC_EST.pendiente; return `<span class="cob-pill" style="--cc:${e.c};--cb:${e.bg}">${f.tipo === 'recibida' ? e.lr : e.l}</span>`; };
 const normFolio = s => String(s || '').toUpperCase().replace(/[-_]?REV\.?\s?\d+$/, '').replace(/\s/g, '');
 /* Busca a qué presupuesto/proyecto/cliente pertenece una factura importada */
 function facAutoLink(r) {
@@ -3763,6 +3806,7 @@ function facturaReview(r, onDone) {
   const dup = Store.data.facturas.find(x => (d.uuid && x.uuid === d.uuid));
   if (dup) { toast(`La factura ${d.folio || d.uuid.slice(0, 8)} ya estaba registrada`, true); return onDone && onDone(); }
   const auto = facAutoLink(r);
+  if (r.forceProyectoId) { auto.proyectoId = r.forceProyectoId; if (!auto.clienteId) auto.clienteId = r.forceClienteId || ''; auto.por = auto.por || 'proyecto'; }
   const recibida = r.tipo === 'factura recibida' || (!!auto.proveedorId && !auto.clienteId);
   const f = { id: uid(), uuid: d.uuid || '', folio: d.folio || '', fecha: d.fecha || todayISO(), tipo: recibida ? 'recibida' : 'emitida', nombre: c.razonSocial || c.nombre || '', rfc: c.rfc || '',
     clienteId: auto.clienteId, proveedorId: auto.proveedorId, proyectoId: auto.proyectoId, presupuestoId: auto.presupuestoId,
@@ -3803,7 +3847,7 @@ function facturaReview(r, onDone) {
     }
   });
 }
-function facturaDetail(id) {
+function facturaDetail(id, onDone) {
   const f = Store.data.facturas.find(x => x.id === id); if (!f) return;
   const ed = { ...f };
   const proj = f.proyectoId && projById(f.proyectoId), bud = f.presupuestoId && Store.data.presupuestos.find(b => b.id === f.presupuestoId);
@@ -3812,6 +3856,7 @@ function facturaDetail(id) {
     body: `<div class="imp-head">${ICON.receipt}<div><b>${esc(f.nombre || '—')}${f.rfc ? ' · ' + esc(f.rfc) : ''}</b><small>${f.tipo === 'recibida' ? 'Recibida de proveedor' : 'Emitida por TRIDI'} · ${fmtDate(f.fecha)}${f.uuid ? ' · UUID ' + esc(f.uuid) : ''}${f.metodo ? ' · ' + esc(f.metodo) : ''}</small></div><b class="imp-tot">$${AGIS_money(f.total)} ${esc(f.moneda)}</b></div>
       <div class="imp-sum"><div><small>Subtotal</small><b>$${AGIS_money(f.subtotal)}</b></div><div><small>IVA</small><b>$${AGIS_money(f.iva)}</b></div><div><small>Ret. ISR</small><b>${f.retIsr ? '$' + AGIS_money(f.retIsr) : '—'}</b></div><div><small>Estado</small>${facPill(f)}</div></div>
       ${(f.conceptos || []).length ? `<div class="imp-conc"><small>Conceptos</small>${f.conceptos.map(k => `<div><span>${esc(k)}</span></div>`).join('')}</div>` : ''}
+      ${facPagosHTML(f)}
       <div class="sec-h" style="margin-top:14px"><h2>Liga</h2>${facLinked(f) ? '' : '<span class="chip warn">Por ligar</span>'}</div>
       ${facLinkFields(ed)}
       <div class="sec-h"><h2>Estado de cobro</h2></div>
@@ -3823,16 +3868,19 @@ function facturaDetail(id) {
       </div>
       <div class="fac-docs">${(f.docs || []).map(x => `<a class="mail-att" href="/api/docs/${esc(x.id)}">${ICON.download}<span><b>${esc(x.nombre)}</b></span></a>`).join('')}${proj ? `<button type="button" class="btn sm ghost" data-gop>${ICON.folder}Ver proyecto</button>` : ''}${bud ? `<button type="button" class="btn sm ghost" data-gob>${ICON.cash}Ver presupuesto</button>` : ''}</div>`,
     foot: `<button class="btn danger left" data-del>${ICON.trash}Eliminar</button><button class="btn" data-x>Cancelar</button><button class="btn primary" data-save>${ICON.save}Guardar</button>`,
+    onClose: () => onDone && setTimeout(onDone, 220),
     onMount(m, close) {
       $$('[data-for]', m).forEach(x => { x.style.display = x.dataset.for !== f.tipo ? 'none' : ''; });
       bindLinkFields(m, ed);
       m.querySelector('#dEst').onchange = e => { if (e.target.value === 'pagada' && !m.querySelector('#dFP').value) m.querySelector('#dFP').value = todayISO(); };
       const gp = m.querySelector('[data-gop]'); if (gp) gp.onclick = () => { close(); openProject(proj.id); };
       const gb = m.querySelector('[data-gob]'); if (gb) gb.onclick = () => { close(); openBudget(bud.id); };
+      m.addEventListener('click', async e => { const pd = e.target.closest('[data-fpdel]'); if (!pd) return; if (!await confirmDialog('Eliminar pago', '¿Eliminar este pago registrado?')) return; f.pagos = (f.pagos || []).filter(p => p.id !== pd.dataset.fpdel); if (!f.pagos.length) { f.estado = 'pendiente'; f.fechaPago = ''; } else facSync(f); Store.save('facturas'); close(); drawFacturas(); setTimeout(() => facturaDetail(f.id, onDone), 230); });
       m.querySelector('[data-del]').onclick = async () => { if (!await confirmDialog('Eliminar factura', 'Se quita del registro de Cobranza y de Fiscal. Los archivos originales se conservan.')) return; Store.data.facturas = Store.data.facturas.filter(x => x.id !== f.id); Store.save('facturas'); close(); drawFacturas(); };
       m.querySelector('[data-save]').onclick = () => {
         Object.assign(f, { clienteId: ed.clienteId, proveedorId: ed.proveedorId, proyectoId: ed.proyectoId, presupuestoId: ed.presupuestoId, estado: m.querySelector('#dEst').value, formaPago: m.querySelector('#dFoP').value, notas: m.querySelector('#dNot').value.trim(), modificado: new Date().toISOString() });
         f.fechaPago = f.estado === 'pagada' ? (m.querySelector('#dFP').value || todayISO()) : '';
+        facSync(f);
         Store.save('facturas'); close(); drawFacturas(); toast('Factura actualizada');
       };
     }
@@ -3858,7 +3906,7 @@ function drawFacturas() {
     const parts = [p && p.codigo, b && b.folio, !p && !b && (c ? c.nombre : pv ? pv.nombre : '')].filter(Boolean); return parts.length ? `<small>${esc(parts.join(' · '))}</small>` : '<span class="chip warn">Por ligar</span>'; };
   el.innerHTML = `
     <div class="kpis cob-kpis">
-      <div class="kpi"><small>Facturado por cobrar</small><b>$${AGIS_money(pend.reduce((a, x) => a + (+x.total || 0), 0))}</b><span>${pend.length} factura${pend.length === 1 ? '' : 's'}</span></div>
+      <div class="kpi"><small>Facturado por cobrar</small><b>$${AGIS_money(pend.reduce((a, x) => a + Math.max(0, (+x.total || 0) - facPaid(x)), 0))}</b><span>${pend.length} factura${pend.length === 1 ? '' : 's'}</span></div>
       <div class="kpi"><small>Cobrado este mes</small><b>$${AGIS_money(cob.reduce((a, x) => a + (+x.total || 0), 0))}</b><span>${cob.length} liquidada${cob.length === 1 ? '' : 's'}</span></div>
       <div class="kpi ${nl ? 'warn' : ''}"><small>Por ligar</small><b>${nl}</b><span>sin cliente / proyecto</span></div>
       <div class="kpi"><small>Proveedores por pagar</small><b>$${AGIS_money(porPagar.reduce((a, x) => a + (+x.total || 0), 0))}</b><span>${porPagar.length} factura${porPagar.length === 1 ? '' : 's'}</span></div>
@@ -3891,11 +3939,194 @@ function facQuick(btn) {
 /* Movimientos automáticos para Fiscal desde facturas liquidadas (sin duplicar los pagos de Cobranza ni capturas manuales) */
 function facturaMovs() {
   const manual = new Set((Store.data.movimientos || []).flatMap(m => [String(m.folio || '').toUpperCase()]).filter(Boolean));
-  return (Store.data.facturas || []).filter(f => f.estado === 'pagada' && f.fechaPago).filter(f => {
+  const out = [];
+  (Store.data.facturas || []).filter(f => f.estado !== 'cancelada').filter(f => {
     if (f.tipo === 'emitida' && f.presupuestoId) { const c = (Store.data.cobranza || {})[f.presupuestoId]; if (c && (c.pagos || []).length) return false; }
     return !(f.uuid && manual.has(f.uuid.toUpperCase())) && !(f.folio && manual.has(String(f.folio).toUpperCase()));
-  }).map(f => ({ id: 'fac:' + f.id, auto: true, autoFac: f.id, tipo: f.tipo === 'recibida' ? 'egreso' : 'ingreso', fecha: f.fechaPago, categoria: f.tipo === 'recibida' ? 'Factura de proveedor' : 'Factura cobrada', descripcion: `Factura ${f.folio || ''}`.trim() + (f.conceptos && f.conceptos[0] ? ' · ' + f.conceptos[0].slice(0, 60) : ''), contraparte: f.nombre, clienteId: f.clienteId, proyectoId: f.proyectoId,
-    total: f.tipo === 'recibida' ? +f.total || 0 : +f.total || 0, facturado: true, subtotal: +f.subtotal || 0, iva: +f.iva || 0, retIsr: f.tipo === 'emitida' ? +f.retIsr || 0 : 0, retIva: +f.retIva || 0, cuenta: catList('cuentas')[0], forma: f.formaPago || '', folio: f.uuid || f.folio, moneda: f.moneda || 'MXN' }));
+  }).forEach(f => {
+    const base = { auto: true, autoFac: f.id, tipo: f.tipo === 'recibida' ? 'egreso' : 'ingreso', categoria: f.tipo === 'recibida' ? 'Factura de proveedor' : 'Factura cobrada', descripcion: `Factura ${f.folio || ''}`.trim() + (f.conceptos && f.conceptos[0] ? ' · ' + f.conceptos[0].slice(0, 60) : ''), contraparte: f.nombre, clienteId: f.clienteId, proyectoId: f.proyectoId, facturado: true, cuenta: catList('cuentas')[0], folio: f.uuid || f.folio, moneda: f.moneda || 'MXN' };
+    const tot = +f.total || 0;
+    if ((f.pagos || []).length) {
+      f.pagos.forEach(p => { const sh = tot ? (+p.monto || 0) / tot : 0; out.push({ ...base, id: 'fac:' + f.id + ':' + p.id, fecha: p.fecha, categoria: base.categoria + ' · pago', total: +p.monto || 0, subtotal: r2((+f.subtotal || 0) * sh), iva: r2((+f.iva || 0) * sh), retIsr: f.tipo === 'emitida' ? r2((+f.retIsr || 0) * sh) : 0, retIva: r2((+f.retIva || 0) * sh), forma: p.forma || '' }); });
+    } else if (f.estado === 'pagada' && f.fechaPago) {
+      out.push({ ...base, id: 'fac:' + f.id, fecha: f.fechaPago, total: tot, subtotal: +f.subtotal || 0, iva: +f.iva || 0, retIsr: f.tipo === 'emitida' ? +f.retIsr || 0 : 0, retIva: +f.retIva || 0, forma: f.formaPago || '' });
+    }
+  });
+  return out;
+}
+
+/* ================= REGISTRO DE PAGO (comprobante PDF / captura → monto, fecha, rastreo) ================= */
+const facPaid = f => (f.pagos || []).length ? r2(f.pagos.reduce((a, p) => a + (+p.monto || 0), 0)) : f.estado === 'pagada' ? r2(f.total) : 0;
+/* Estado de la factura según sus pagos registrados */
+function facSync(f) {
+  if (!(f.pagos || []).length || f.estado === 'cancelada') return;
+  const pag = facPaid(f);
+  if (pag >= r2(f.total) - 0.009) { f.estado = 'pagada'; f.fechaPago = f.pagos.map(p => p.fecha).sort().slice(-1)[0]; f.formaPago = f.pagos.slice(-1)[0].forma || f.formaPago; }
+  else { f.estado = 'pendiente'; f.fechaPago = ''; }
+}
+/* Cuando un presupuesto queda pagado en Cobranza, sus facturas ligadas pasan a liquidadas */
+function syncBudgetFacturas(bid) {
+  const st = cobState(bid); if (!st) return false;
+  let ch = false;
+  (Store.data.facturas || []).filter(f => f.presupuestoId === bid && f.tipo === 'emitida' && f.estado !== 'cancelada' && !(f.pagos || []).length).forEach(f => {
+    const est = st.estado === 'pagado' ? 'pagada' : 'pendiente';
+    if (f.estado !== est) { f.estado = est; f.fechaPago = est === 'pagada' ? ((st.c.pagos || []).map(p => p.fecha).sort().slice(-1)[0] || todayISO()) : ''; ch = true; }
+  });
+  if (ch) Store.save('facturas');
+  return ch;
+}
+/* Todos los pagos registrados (para detectar duplicados por clave de rastreo) */
+function allPagos() {
+  const out = [];
+  Object.entries(Store.data.cobranza || {}).forEach(([bid, c]) => (c.pagos || []).forEach(p => out.push({ ...p, donde: (budgetById(bid) || {}).folio || 'presupuesto' })));
+  (Store.data.facturas || []).forEach(f => (f.pagos || []).forEach(p => out.push({ ...p, donde: 'Factura ' + (f.folio || (f.uuid || '').slice(0, 8)) })));
+  return out;
+}
+async function analyzeReceipt(file) {
+  const r = await fetch('/api/import/receipt', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filename: file.name || 'captura.png', data: await fileToB64(file) }) });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401) { sessionExpired(); throw new Error('Sesión expirada'); }
+  if (!r.ok) throw new Error(d.error || 'No se pudo leer el comprobante');
+  return d;
+}
+/* Paso 1: subir, arrastrar o pegar (Ctrl+V) el comprobante */
+function pagoStart() {
+  openModal({
+    title: 'Registrar pago', size: 'narrow',
+    body: `<div class="rp-drop" id="rpDrop" tabindex="0">${ICON.download.replace('width="20" height="20"', 'width="28" height="28"')}<b>Sube el comprobante de pago</b><small>PDF del banco o captura de pantalla (PNG / JPG)<br>Arrástralo aquí, haz clic, o pega la captura con <kbd>Ctrl</kbd>+<kbd>V</kbd></small></div>
+      <p class="meta-line" id="rpMsg" style="text-align:center;min-height:18px"></p>`,
+    foot: `<button class="btn left" data-manual>Registrar sin comprobante</button><button class="btn" data-x>Cancelar</button>`,
+    onMount(m, close) {
+      const drop = m.querySelector('#rpDrop'), msg = m.querySelector('#rpMsg');
+      let busy = false;
+      const go = async file => {
+        if (busy || !file) return;
+        if (file.size > 10 * 1048576) return toast('El archivo no debe pasar de 10 MB', true);
+        busy = true; drop.classList.add('busy'); msg.textContent = /pdf/i.test(file.type) ? 'Leyendo PDF…' : 'Leyendo captura (OCR)… puede tardar unos segundos';
+        try { const r = await analyzeReceipt(file); close(); setTimeout(() => pagoReview(r), 200); }
+        catch (e) { msg.textContent = ''; toast(e.message, true); }
+        finally { busy = false; drop.classList.remove('busy'); }
+      };
+      const pick = () => { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*'; inp.onchange = () => go(inp.files[0]); inp.click(); };
+      drop.onclick = pick; drop.onkeydown = e => { if (e.key === 'Enter') pick(); };
+      drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); }; drop.ondragleave = () => drop.classList.remove('over');
+      drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); go(e.dataTransfer.files[0]); };
+      const paste = e => { const it = [...(e.clipboardData || {}).items || []].find(x => x.kind === 'file'); if (it) { e.preventDefault(); const f = it.getAsFile(); go(new File([f], f.name && f.name !== 'image.png' ? f.name : `captura-${todayISO()}.png`, { type: f.type })); } };
+      document.addEventListener('paste', paste);
+      const obs = new MutationObserver(() => { if (!document.body.contains(m)) { document.removeEventListener('paste', paste); obs.disconnect(); } }); obs.observe(document.body, { childList: true, subtree: true });
+      m.querySelector('[data-manual]').onclick = () => { close(); setTimeout(() => pagoReview({ monto: null, fecha: todayISO(), refs: [], fuente: 'manual' }), 200); };
+      drop.focus();
+    }
+  });
+}
+/* Candidatos a ligar: cuentas de Cobranza abiertas, facturas emitidas pendientes, presupuestos sin Cobranza */
+function pagoTargets() {
+  const out = [], seen = new Set();
+  cobAll().filter(st => !['pagado', 'cancelado'].includes(st.estado)).forEach(st => { seen.add(st.b.id); out.push({ key: 'b:' + st.b.id, g: 'Cuentas en Cobranza', l: `${st.b.folio || 'Sin folio'} · ${st.b.clienteNombre || ''}`, saldo: Math.max(0, st.saldo), total: st.total, clienteId: st.b.clienteId, proyectoId: st.b.proyectoId, folio: st.b.folio, metodo: st.c.metodo, nPagos: (st.c.pagos || []).length }); });
+  (Store.data.facturas || []).filter(f => f.tipo === 'emitida' && f.estado === 'pendiente').forEach(f => {
+    if (f.presupuestoId && seen.has(f.presupuestoId)) return;
+    const saldo = Math.max(0, r2(f.total - facPaid(f)));
+    out.push({ key: 'f:' + f.id, g: 'Facturas pendientes', l: `Factura ${f.folio || (f.uuid || '').slice(0, 8)} · ${f.nombre || ''}`, saldo, total: r2(f.total), clienteId: f.clienteId, proyectoId: f.proyectoId, folio: f.folio, uuid: f.uuid, metodo: f.metodo, presupuestoId: f.presupuestoId, nPagos: (f.pagos || []).length });
+  });
+  Store.data.presupuestos.filter(b => !cobMap()[b.id] && !seen.has(b.id)).forEach(b => out.push({ key: 'b:' + b.id, g: 'Presupuestos (aún no en Cobranza)', l: `${b.folio || 'Sin folio'} · ${b.clienteNombre || ''}`, saldo: r2(b.total), total: r2(b.total), clienteId: b.clienteId, proyectoId: b.proyectoId, folio: b.folio, nPagos: 0, nuevo: true }));
+  return out;
+}
+const STOPW = new Set(['sa', 'de', 'cv', 'rl', 'sc', 'sapi', 'sas', 'del', 'la', 'las', 'los', 'y', 'ac', 'srl']);
+const nameTokens = s => normKey(s).split(' ').filter(t => t.length > 1 && !STOPW.has(t));
+function clientByName(nombre) {
+  const tk = nameTokens(nombre); if (tk.length < 2) return null;
+  let best = null;
+  Store.data.clientes.forEach(c => { const ct = new Set([...nameTokens(c.nombre), ...nameTokens(c.razonSocial)]); const hit = tk.filter(t => ct.has(t)).length, sc = hit / Math.min(tk.length, Math.max(1, ct.size)); if (hit >= 2 && sc >= 0.6 && (!best || sc > best.sc)) best = { c, sc }; });
+  return best && best.c;
+}
+function scoreTarget(t, r, cli) {
+  let sc = 0; const why = [];
+  const refs = (r.refs || []).map(x => String(x).toUpperCase());
+  const pj = t.proyectoId && projById(t.proyectoId);
+  if (t.folio && refs.some(x => normFolio(x) === normFolio(t.folio))) { sc += 100; why.push('folio en el concepto'); }
+  if (pj && refs.includes(String(pj.codigo).toUpperCase())) { sc += 80; why.push('código de proyecto'); }
+  if (t.folio && refs.includes('FAC:' + String(t.folio).toUpperCase().replace(/^[A-Z]+-?/, m => m.replace('-', '')))) { sc += 90; why.push('folio de factura'); }
+  if (cli && t.clienteId === cli.id) { sc += 40; why.push('cliente'); }
+  if (r.monto) { if (Math.abs(t.saldo - r.monto) < 1) { sc += 50; why.push('monto = saldo'); } else if (Math.abs(t.total - r.monto) < 1) { sc += 30; why.push('monto = total'); } else if (r.monto < t.saldo) sc += 5; }
+  if (t.nuevo && sc < 100) sc -= 20;
+  return { sc, why };
+}
+/* Paso 2: revisar datos leídos y ligar */
+function pagoReview(r) {
+  const cli = clientByName(r.ordenante) || null;
+  const T = pagoTargets().map(t => ({ ...t, ...scoreTarget(t, r, cli) })).sort((a, b) => b.sc - a.sc);
+  const best = T[0] && T[0].sc >= 40 ? T[0] : null;
+  const dup = r.rastreo && allPagos().find(p => p.rastreo && p.rastreo.toUpperCase() === r.rastreo.toUpperCase());
+  const groups = [...new Set(T.map(t => t.g))];
+  const fp = catList('formasPago'), defForma = fp.find(x => /transfer/i.test(x)) || fp[0] || 'Transferencia';
+  const leido = [['Ordenante', r.ordenante], ['Banco', r.banco], ['Beneficiario', r.beneficiario], ['Cuenta destino', r.cuentaDestino], ['Folio de operación', r.folioOp]].filter(x => x[1]);
+  openModal({
+    title: 'Registrar pago', size: 'wide',
+    body: `${r.docId ? `<div class="imp-head">${ICON.receipt}<div><b>${esc(r.archivo || 'Comprobante')}</b><small>${r.fuente === 'ocr' ? 'Leído de la captura (OCR): revisa monto y fecha' : 'Leído del PDF'}${r.concepto ? ' · ' + esc(r.concepto) : ''}</small></div><b class="imp-tot">${r.monto != null ? '$' + AGIS_money(r.monto) : '—'}</b></div>` : ''}
+      ${dup ? `<p class="imp-warn">${ICON.lock}Esta clave de rastreo ya está registrada (${esc(dup.donde)} · $${AGIS_money(dup.monto)} · ${fmtDate(dup.fecha)}). Probablemente es un pago duplicado.</p>` : ''}
+      ${leido.length ? `<div class="rp-leido">${leido.map(([k, v]) => `<span><small>${k}</small><b>${esc(v)}</b></span>`).join('')}</div>` : ''}
+      <div class="sec-h" style="margin-top:14px"><span class="n">01</span><h2>Datos del pago</h2></div>
+      <div class="grid3">
+        <div class="field"><label>Fecha <span class="req">*</span></label><input class="input" type="date" id="rpF" value="${esc(r.fecha || todayISO())}"></div>
+        <div class="field"><label>Monto <span class="req">*</span></label><input class="input" type="number" min="0" step="0.01" inputmode="decimal" id="rpM" value="${r.monto != null ? r.monto : ''}" placeholder="0.00"></div>
+        <div class="field"><label>Forma de pago</label><select class="input" id="rpFo">${fp.map(x => `<option ${x === defForma ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
+        <div class="field"><label>Clave de rastreo</label><input class="input mono" id="rpR" value="${esc(r.rastreo || '')}" maxlength="40"></div>
+        <div class="field"><label>Referencia / folio</label><input class="input" id="rpRef" value="${esc(r.referencia || r.folioOp || '')}" maxlength="60"></div>
+        <div class="field"><label>Nota</label><input class="input" id="rpN" value="${esc([r.concepto, r.ordenante && 'Ordenante: ' + r.ordenante].filter(Boolean).join(' · ').slice(0, 160))}" maxlength="160"></div>
+      </div>
+      <div class="sec-h" style="margin-top:6px"><span class="n">02</span><h2>¿A qué corresponde?</h2>${best ? `<span class="imp-ok">✓ Sugerido por ${esc(best.why.join(', '))}</span>` : T.length ? '<span class="chip warn">Elige la cuenta o factura</span>' : ''}</div>
+      ${T.length ? `<div class="field"><select class="input" id="rpT"><option value="">Elegir…</option>${groups.map(g => `<optgroup label="${esc(g)}">${T.filter(t => t.g === g).map(t => `<option value="${esc(t.key)}" ${best && best.key === t.key ? 'selected' : ''}>${esc(t.l)} · saldo $${AGIS_money(t.saldo)}</option>`).join('')}</optgroup>`).join('')}</select></div>
+      <div id="rpInfo"></div>` : '<p class="meta-line">No hay cuentas ni facturas pendientes. Agrega un presupuesto a Cobranza o importa la factura primero.</p>'}`,
+    foot: `<button class="btn" data-x>Cancelar</button><button class="btn primary" data-save ${T.length ? '' : 'disabled'}>${ICON.save}Guardar pago</button>`,
+    onMount(m, close) {
+      const $m = q => m.querySelector(q), tsel = $m('#rpT');
+      const info = () => {
+        if (!tsel) return;
+        const t = T.find(x => x.key === tsel.value), box = $m('#rpInfo'), monto = r2(parseFloat($m('#rpM').value) || 0);
+        if (!t) { box.innerHTML = ''; return; }
+        const queda = r2(t.saldo - monto), ppd = t.metodo === 'PPD';
+        box.innerHTML = `<div class="rp-info"><div><small>Saldo actual</small><b>$${AGIS_money(t.saldo)}</b></div><div><small>Este pago</small><b>$${AGIS_money(monto)}</b></div><div><small>Queda</small><b class="${queda < -0.009 ? 'neg' : ''}">$${AGIS_money(queda)}</b></div><div><small>Resultado</small>${queda <= 0.009 ? cobPill('pagado') : cobPill(monto > 0 ? 'parcial' : 'pendiente')}</div></div>
+          ${t.nuevo ? '<p class="meta-line">Este presupuesto se agregará a Cobranza con este pago.</p>' : ''}${t.presupuestoId ? '<p class="meta-line">La factura está ligada a un presupuesto: el pago se registra en su cuenta de Cobranza y la factura se actualiza sola.</p>' : ''}
+          ${ppd ? '<p class="imp-warn">' + ICON.lock + 'Factura PPD: este pago requiere complemento de pago (REP). Quedará como «REP pendiente» hasta la Fase 3 (PAC).</p>' : ''}${queda < -0.009 ? '<p class="imp-warn">' + ICON.lock + 'El pago es mayor al saldo.</p>' : ''}`;
+      };
+      info(); if (tsel) tsel.onchange = info; $m('#rpM').oninput = info;
+      $m('[data-save]').onclick = async () => {
+        const monto = r2(parseFloat($m('#rpM').value)), fecha = $m('#rpF').value, t = T.find(x => x.key === (tsel && tsel.value));
+        if (!fecha) { $m('#rpF').classList.add('invalid'); return; }
+        if (!(monto > 0)) { $m('#rpM').classList.add('invalid'); $m('#rpM').focus(); return; }
+        if (!t) { tsel.classList.add('invalid'); tsel.focus(); return toast('Elige a qué corresponde el pago', true); }
+        const rastreo = $m('#rpR').value.trim().toUpperCase();
+        const d2 = rastreo && allPagos().find(p => p.rastreo && p.rastreo.toUpperCase() === rastreo);
+        if (d2 && !await confirmDialog('Pago duplicado', `La clave de rastreo ya está registrada en <b>${esc(d2.donde)}</b> ($${AGIS_money(d2.monto)}, ${fmtDate(d2.fecha)}). ¿Registrarlo de todos modos?`, 'Registrar', false)) return;
+        if (monto > t.saldo + 0.009 && !await confirmDialog('Monto mayor al saldo', `El pago ($${AGIS_money(monto)}) es mayor al saldo ($${AGIS_money(t.saldo)}). ¿Registrarlo de todos modos?`, 'Registrar', false)) return;
+        const rec = { id: uid(), fecha, monto, forma: $m('#rpFo').value, ref: $m('#rpRef').value.trim(), rastreo, nota: $m('#rpN').value.trim(), docId: r.docId || '', docNombre: r.archivo || '', ordenante: r.ordenante || '', banco: r.banco || '', rep: false, by: ME.username, at: new Date().toISOString() };
+        let bid = t.key.startsWith('b:') ? t.key.slice(2) : t.presupuestoId || '';
+        if (bid) {
+          const c = cobMap()[bid] || addToCobranza(bid); if (!c) return;
+          if (t.metodo && !c.pagos.length && cobMap()[bid].metodo !== t.metodo && t.key.startsWith('f:')) c.metodo = t.metodo;
+          const st = cobState(bid), saldo = st ? st.saldo : monto;
+          rec.tipo = monto >= saldo - 0.009 ? 'liquidacion' : (c.pagos || []).length ? 'pago' : 'anticipo';
+          (c.pagos = c.pagos || []).push(rec); Store.save('cobranza'); syncBudgetFacturas(bid); cobBadge();
+        } else {
+          const f = Store.data.facturas.find(x => x.id === t.key.slice(2)); if (!f) return;
+          rec.tipo = monto >= r2(f.total - facPaid(f)) - 0.009 ? 'liquidacion' : 'pago';
+          (f.pagos = f.pagos || []).push(rec); facSync(f); f.modificado = rec.at; Store.save('facturas');
+        }
+        close(); toast(`Pago de $${AGIS_money(monto)} registrado`);
+        if (current === 'cobranza') { if (FB.view === 'facturas') drawFacturas(); else drawCobranza(); }
+      };
+    }
+  });
+}
+/* Pagos de una factura (detalle) */
+function facPagosHTML(f) {
+  if (!(f.pagos || []).length) return '';
+  const pag = facPaid(f);
+  return `<div class="sec-h" style="margin-top:14px"><h2>Pagos registrados</h2><span class="meta-line">$${AGIS_money(pag)} de $${AGIS_money(f.total)}</span></div>
+    <div class="cob-pagos">${f.pagos.slice().sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))).map(p => `<div class="cob-pago"><span class="cob-pi">${ICON.cash.replace('width="20" height="20"', 'width="16" height="16"')}</span>
+      <span class="cob-pt"><b>$${AGIS_money(p.monto)} · ${esc(TIPOS_PAGO[p.tipo] || 'Pago')}</b><small>${fmtDate(p.fecha)} · ${esc(p.forma || '')}${p.rastreo ? ' · Rastreo ' + esc(p.rastreo) : ''}${p.ref ? ' · Ref. ' + esc(p.ref) : ''}</small></span>
+      ${f.metodo === 'PPD' ? `<span class="chip ${p.rep ? 'ok' : 'warn'}">${p.rep ? 'REP emitido' : 'REP pendiente'}</span>` : ''}
+      ${p.docId ? `<a class="icon-btn" href="/api/docs/${esc(p.docId)}" title="Comprobante">${ICON.download}</a>` : ''}<button type="button" class="icon-btn danger" data-fpdel="${esc(p.id)}" title="Eliminar pago">${ICON.trash}</button></div>`).join('')}</div>`;
 }
 
 /* ---- Importar presupuestos anteriores (PDF de Google Sheets, Excel o del propio Gestor) ---- */
@@ -4395,7 +4626,7 @@ function partForm(i) {
       <div class="field"><label>Línea de servicio <small class="meta-line">(interno, para reportes)</small></label><div style="display:flex;gap:6px"><select class="input" name="seccion">${opts('secciones', p.seccion)}</select>${gear('secciones')}</div></div>
       <div class="field"><label>Nota <small class="meta-line">(opcional, se imprime bajo la descripción)</small></label><input class="input" name="nota" value="${esc(p.nota || '')}" maxlength="160"></div>
       <div class="field span2"><label>Foto de referencia <small class="meta-line">(columna NOTAS del PDF)</small></label>
-        <div class="tq-photo"><div class="tq-photo-prev" id="fPrev"></div><div style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn sm">${ICON.camera}<span>Elegir imagen</span><input type="file" accept="image/*" id="fIn" hidden></label><button type="button" class="btn sm ghost" id="fDel">${ICON.x}Quitar</button></div></div></div>
+        <div class="tq-photo" id="fDrop"><div class="tq-photo-prev" id="fPrev" title="Haz clic, arrastra una imagen o pega con Ctrl+V"></div><div class="tq-photo-side"><div style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn sm">${ICON.camera}<span>Elegir imagen</span><input type="file" accept="image/*" id="fIn" hidden></label><button type="button" class="btn sm ghost" id="fDel">${ICON.x}Quitar</button></div><small class="meta-line">o arrástrala aquí · pégala con <kbd>Ctrl</kbd>+<kbd>V</kbd></small></div></div></div>
       <div class="field span2 internal-box">
         <div class="internal-h">${ICON.lock}<b>Uso interno</b><span class="meta-line">No aparece en la propuesta impresa</span></div>
         <div class="seg pm-seg" id="pmSeg"><button type="button" data-pm="costos">Calcular desde costos</button><button type="button" data-pm="directo">Precio directo</button></div>
@@ -4456,6 +4687,18 @@ function partForm(i) {
         e.target.value = '';
       });
       m.querySelector('#fDel').onclick = () => { foto = null; drawFoto(); };
+      const setFile = async file => {
+        if (!file || !/^image\//.test(file.type)) return toast('Suelta un archivo de imagen (JPG, PNG, WEBP)', true);
+        try { foto = await partPhoto(file); drawFoto(); } catch (_) { toast('No se pudo leer la imagen', true); }
+      };
+      const drop = m.querySelector('#fDrop'), prev = m.querySelector('#fPrev');
+      prev.onclick = () => m.querySelector('#fIn').click();
+      drop.addEventListener('dragover', e => { if ([...(e.dataTransfer.types || [])].includes('Files')) { e.preventDefault(); drop.classList.add('over'); } });
+      drop.addEventListener('dragleave', e => { if (!drop.contains(e.relatedTarget)) drop.classList.remove('over'); });
+      drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); setFile([...e.dataTransfer.files].find(f => /^image\//.test(f.type)) || e.dataTransfer.files[0]); });
+      const paste = e => { const it = [...((e.clipboardData || {}).items || [])].find(x => x.kind === 'file' && /^image\//.test(x.type)); if (it) { e.preventDefault(); setFile(it.getAsFile()); } };
+      document.addEventListener('paste', paste);
+      const obs = new MutationObserver(() => { if (!document.body.contains(m)) { document.removeEventListener('paste', paste); obs.disconnect(); } }); obs.observe(document.body, { childList: true, subtree: true });
       ['cantidad', 'costo', 'manoObra', 'indirectos', 'margen'].forEach(n => f(n).addEventListener('input', upd)); setModo(modo);
       m.addEventListener('click', e => {
         const g = e.target.closest('[data-cat]'); if (!g) return;
