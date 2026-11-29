@@ -322,5 +322,10 @@ module.exports = function createMail(store, getDb) {
       return true;
     }
   }
-  return { handle, status };
+  /* Correo del sistema (respaldos, avisos): sin firma ni copia en Enviados */
+  async function sendSystem({ to, subject, text, attachments }) {
+    if (!enabled) throw new Error('Correo sin configurar');
+    await transport().sendMail({ from: { name: cfg.fromName, address: cfg.user }, to, subject, text, attachments });
+  }
+  return { handle, status, sendSystem };
 };

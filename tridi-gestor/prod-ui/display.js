@@ -261,6 +261,19 @@
     }
     return best;
   }
+  /* En celular la línea de tiempo se desplaza: lleva la vista a la hora actual, salvo que el usuario esté navegando */
+  let userScrollAt = 0, autoScrolling = false;
+  (function(){ const w = document.getElementById('tl-wrap'); if(w) w.addEventListener('scroll', () => { if(!autoScrolling) userScrollAt = Date.now(); }, {passive:true}); })();
+  function autoScrollNow(line){
+    const w = el('tl-wrap'); if(!w || w.scrollWidth <= w.clientWidth + 2) return;
+    if(Date.now() - userScrollAt < 90000) return;
+    requestAnimationFrame(() => {
+      const pcol = (el('tl').querySelector('th.printer-col') || {}).offsetWidth || 0;
+      const target = Math.max(0, line.offsetLeft - pcol - (w.clientWidth - pcol) * 0.25);
+      if(Math.abs(w.scrollLeft - target) < 4) return;
+      autoScrolling = true; w.scrollLeft = target; setTimeout(() => { autoScrolling = false; }, 80);
+    });
+  }
   function renderTimeline(){
     const now = new Date(), nowMs = now.getTime();
     const days = [];
@@ -346,6 +359,7 @@
       body += '</tr>';
     }
     body += '</tbody>';
+    document.documentElement.style.setProperty('--ncols', nCols);
     el('tl').innerHTML = '<colgroup><col style="width:var(--pcol)">'+'<col>'.repeat(nCols)+'</colgroup><thead>'+dayRow+hourRow+'</thead>'+body;
 
     // Bandera de la hora actual
@@ -355,6 +369,7 @@
       line.style.display = 'block';
       line.style.left = 'calc(var(--pcol) + (100% - var(--pcol)) * ' + f.toFixed(5) + ')';
       el('now-flag').textContent = hm(now);
+      autoScrollNow(line);
     }else{
       line.style.display = 'none';
     }

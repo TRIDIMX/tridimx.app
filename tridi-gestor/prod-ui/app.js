@@ -6,7 +6,19 @@ fetch('/api/me', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(m
 if (window.self !== window.top) document.documentElement.classList.add('embedded');
 /* Clientes y proyectos del Gestor para las listas de «Nueva solicitud» */
 window.GESTOR_CAT = { clientes: [], proyectos: [] };
-fetch('/api/prod/catalog', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(c => { if (c) window.GESTOR_CAT = c; }).catch(() => {});
+fetch('/api/prod/catalog', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(c => { if (c) { window.GESTOR_CAT = c; try { window.fillMaterialSelects && window.fillMaterialSelects(); } catch (e) {} } }).catch(() => {});
+/* Material del inventario del Gestor: se descuenta del stock y entra al costo del proyecto */
+function materialOptions(sel){
+  const ms = (window.GESTOR_CAT && window.GESTOR_CAT.materiales) || [];
+  const grp = {filamento:'Filamento', resina:'Resina', promocional:'Artículos promocionales', consumible:'Otros consumibles', empaque:'Empaques'};
+  let h = '<option value="">— Sin registrar —</option>';
+  Object.keys(grp).forEach(t => { const it = ms.filter(m => m.tipo === t); if(it.length) h += '<optgroup label="'+grp[t]+'">' + it.map(m => '<option value="'+m.id+'" data-u="'+m.unidad+'"'+(m.id===sel?' selected':'')+'>'+String(m.nombre).replace(/[<>&"]/g,'')+'</option>').join('') + '</optgroup>'; });
+  if(sel && !ms.some(m => m.id === sel)) h += '<option value="'+sel+'" selected>(material eliminado)</option>';
+  return h;
+}
+function syncMatUnit(pre){ const s = document.getElementById(pre+'-material'), u = document.getElementById(pre+'-material-u'); if(!s || !u) return; const o = s.selectedOptions[0]; u.textContent = '(' + ((o && o.dataset.u) || 'g') + ')'; document.getElementById(pre+'-material-cant').disabled = !s.value; }
+window.fillMaterialSelects = function(){ ['f','e'].forEach(pre => { const s = document.getElementById(pre+'-material'); if(!s) return; const v = s.value; s.innerHTML = materialOptions(v); syncMatUnit(pre); if(!s._b){ s._b = 1; s.addEventListener('change', () => syncMatUnit(pre)); } }); };
+function readMaterial(pre){ const id = (document.getElementById(pre+'-material')||{}).value || ''; const c = parseFloat((document.getElementById(pre+'-material-cant')||{}).value); return id && c > 0 ? {id, cant: Math.round(c*100)/100} : null; }
 
 (function(){
   /* ---------- Constantes y valores por defecto ---------- */
@@ -460,7 +472,7 @@ fetch('/api/prod/catalog', { cache: 'no-store' }).then(r => r.ok ? r.json() : nu
         archivo: repetir > 1 ? archivo + ' (' + (i+1) + '/' + repetir + ')' : archivo,
         tipoTrabajo, duracionHrs: duracion, repeatIndex:i+1, repeatTotal:repetir, multicolor,
         proyecto: proy.name, cliente, presupuestoUrl: presu.url,
-        printerId: printerToUse.id, colorIdx
+        printerId: printerToUse.id, colorIdx, material: readMaterial('f')
       };
       applySegments(job, segs);
       jobs.push(job);
@@ -580,6 +592,7 @@ fetch('/api/prod/catalog', { cache: 'no-store' }).then(r => r.ok ? r.json() : nu
     eClienteNuevo.value = '';
     syncEditClient();
     ePresupuesto.value = j.presupuestoUrl || '';
+    { const ms = document.getElementById('e-material'); if(ms){ ms.innerHTML = materialOptions(j.material ? j.material.id : ''); document.getElementById('e-material-cant').value = j.material ? j.material.cant : ''; syncMatUnit('e'); if(!ms._b){ ms._b = 1; ms.addEventListener('change', () => syncMatUnit('e')); } } }
     eLote.checked = true;
     eRecorrer.checked = true;
     syncEditProject();
@@ -646,7 +659,7 @@ fetch('/api/prod/catalog', { cache: 'no-store' }).then(r => r.ok ? r.json() : nu
         if(!segs){ showMsgIn(eMsgEl, 'No se encontró espacio en el horario del taller.', 'err'); return; }
       }
     }
-    Object.assign(j, {archivo, tipoTrabajo, multicolor, duracionHrs:duracion, printerId:printer.id, proyecto:proy.name, cliente, presupuestoUrl:presu.url});
+    Object.assign(j, {archivo, tipoTrabajo, multicolor, duracionHrs:duracion, printerId:printer.id, proyecto:proy.name, cliente, presupuestoUrl:presu.url, material: readMaterial('e')});
     if(segs) applySegments(j, segs);
 
     let batchCount = 0;

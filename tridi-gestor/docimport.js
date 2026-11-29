@@ -263,7 +263,7 @@ module.exports = function createImporter(store, getDb) {
     r.faltanProyecto = [!r.proyecto.nombre && PLABELS.nombre, !r.doc.fecha && PLABELS.fecha, r.doc.total == null && PLABELS.total, !r.proyecto.direccion && PLABELS.direccion].filter(Boolean);
     // archivo original
     const id = crypto.randomBytes(9).toString('hex');
-    store.put('doc:' + id, { nombre: String(filename || 'documento').slice(0, 140), mime: isXml ? 'application/xml' : 'application/pdf', data: buf.toString('base64'), at: new Date().toISOString() });
+    store.putFile(id, { nombre: String(filename || 'documento').slice(0, 140), mime: isXml ? 'application/xml' : 'application/pdf' }, buf);
     r.docId = id; r.archivo = filename;
     return r;
   }
@@ -283,9 +283,9 @@ module.exports = function createImporter(store, getDb) {
     const m = /^\/api\/docs\/([a-f0-9]{18})$/.exec(p);
     if (m && method === 'GET') {
       if (!allowed) { h.send(req, res, 403, { error: 'Sin permiso' }); return true; }
-      const d = store.get('doc:' + m[1], null);
+      const d = store.getFile(m[1]);
       if (!d) { h.send(req, res, 404, { error: 'Documento no encontrado' }); return true; }
-      const buf = Buffer.from(d.data, 'base64');
+      const buf = d.buf;
       res.writeHead(200, h.headers(req, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(d.nombre)}`, 'Content-Length': buf.length, 'Cache-Control': 'private, no-store' }));
       res.end(buf); return true;
     }

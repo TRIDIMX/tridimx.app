@@ -1183,3 +1183,47 @@ a.plink{text-decoration:none;color:inherit}
 .tq-photo-prev{cursor:pointer}
 .tq-photo-side{display:flex;flex-direction:column;gap:6px}
 .tq-photo-side kbd{font:600 10.5px/1 inherit;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 4px;background:#fff}
+
+.only-touch{display:none}
+@media (hover:none) and (pointer:coarse){.only-desk{display:none!important}.only-touch{display:inline}}
+
+/* v7.0 · Respaldos */
+.bk-sizes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.bk-sizes>div{border:1px solid var(--line-2);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.bk-sizes small{font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.bk-sizes b{font-size:18px}.bk-sizes span{font-size:12px;color:var(--muted)}
+.bk-last{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.chip.bad{background:#fef1f1;color:#be1e1e}
+
+/* v7.0 · Inventario y rentabilidad */
+.inv-bar{height:4px;border-radius:99px;background:var(--line-2);margin-top:4px;overflow:hidden;width:90px;margin-left:auto}
+.inv-bar i{display:block;height:100%}
+.inv-dt td small{color:var(--muted);font-size:11px}
+.nowrap{white-space:nowrap}
+.inv-movs{display:flex;flex-direction:column;max-height:360px;overflow:auto}
+.inv-mv{display:grid;grid-template-columns:90px 92px 1fr auto 32px;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line-2);font-size:13px}
+.inv-mv .t small{display:block;color:var(--muted);font-size:11.5px}
+.inv-mv b.neg{color:#be1e1e}.inv-mv b.pos{color:#15803d}
+.tar-list{display:flex;flex-direction:column;margin-top:8px}
+.tar-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line-2)}
+.tar-row>span:first-child{display:flex;flex-direction:column}.tar-row small{color:var(--muted);font-size:11.5px}
+.tar-in{display:flex;align-items:center;gap:6px}.tar-in .input{width:96px;text-align:right}
+.rent-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px}
+.rent-sum>div{border:1px solid var(--line-2);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.rent-sum small{font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.rent-sum b{font-size:15px}.rent-sum span{font-size:11px;color:var(--muted)}
+.rent-sum .pos b{color:#15803d}.rent-sum .neg b{color:#be1e1e}
+.rent-rows{margin-top:10px;display:flex;flex-direction:column}
+.rent-rows>div{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--line-2);font-size:13px}
+.rent-rows span{color:var(--muted)}
+.rent-dt b.neg,.neg{color:#be1e1e}
+@media (max-width:640px){.rent-sum{grid-template-columns:1fr}.inv-mv{grid-template-columns:76px 1fr auto;}.inv-mv .chip,.inv-mv>span:last-child{display:none}}
+.mf a.btn{text-decoration:none}
+
+/* v7.0 · Seguimiento de presupuestos */
+.bud-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.bud-seg{display:block;margin-top:4px;cursor:pointer}
+.sg-log{display:flex;flex-direction:column;max-height:180px;overflow:auto}
+.sg-log>div{display:grid;grid-template-columns:88px 1fr auto;gap:10px;padding:6px 0;border-top:1px solid var(--line-2);font-size:13px}
+.sg-log small{color:var(--muted)}
+.sg-add{margin-top:8px}
