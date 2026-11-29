@@ -105,7 +105,7 @@ module.exports = function createReceipts(store, docs) {
     const r = parseReceipt(text); r.fuente = fuente;
     const id = crypto.randomBytes(9).toString('hex');
     const mime = isPdf ? 'application/pdf' : (IMG[ext.toLowerCase()] || 'image/png');
-    store.put('doc:' + id, { nombre: String(filename || 'comprobante').slice(0, 140), mime, data: buf.toString('base64'), at: new Date().toISOString() });
+    store.putFile(id, { nombre: String(filename || 'comprobante').slice(0, 140), mime }, buf);
     r.docId = id; r.archivo = filename;
     return r;
   }

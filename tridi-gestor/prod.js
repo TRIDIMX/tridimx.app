@@ -97,6 +97,20 @@ module.exports = function createProd(store, getDb) {
   /* ---- Ruteo: devuelve true si atendió la petición ---- */
   async function handle(req, res, p, method, me, h) {
     if (!p.startsWith('/api/prod/')) return false;
+    /* Uso de máquinas y material por trabajo (para rentabilidad e inventario del Gestor) */
+    if (p === '/api/prod/usage' && method === 'GET') {
+      if (!['proyectos', 'fiscal', 'inventario', 'produccion'].some(x => h.can(me, x))) { h.send(req, res, 403, { error: 'Sin permiso' }); return true; }
+      const cfg = readConfig(), now = Date.now();
+      const printers = (Array.isArray(cfg.printers) && cfg.printers.length ? cfg.printers : []).map(x => ({ id: x.id, nombre: x.alias || [x.marca, x.modelo].filter(Boolean).join(' ') || x.id, tipo: x.tipo }));
+      const jobs = readJobs().map(j => {
+        const segs = Array.isArray(j.segments) && j.segments.length ? j.segments : [{ start: j.start, end: j.end }];
+        const ms = segs.reduce((a, s) => a + Math.max(0, Date.parse(s.end) - Date.parse(s.start)), 0);
+        const end = Math.max(...segs.map(s => Date.parse(s.end) || 0)), start = Math.min(...segs.map(s => Date.parse(s.start) || Infinity));
+        const done = end <= now;
+        return { id: j.id, archivo: j.archivo, proyecto: j.proyecto || '', cliente: j.cliente || '', printerId: j.printerId, tipo: j.tipoTrabajo, horas: Math.round(ms / 36e3) / 100, inicio: new Date(start).toISOString(), fin: new Date(end).toISOString(), terminado: done, cierre: j.cierre ? j.cierre.estado : '', material: j.material || null };
+      });
+      h.send(req, res, 200, { printers, jobs }); return true;
+    }
     const edit = h.can(me, 'produccion'), view = edit || h.can(me, 'taller');
     if (!view) { h.send(req, res, 403, { error: 'Sin permiso para Control de Producción' }); return true; }
     const route = p.slice('/api/prod'.length);
@@ -113,7 +127,7 @@ module.exports = function createProd(store, getDb) {
     if (route === '/catalog' && method === 'GET') {
       const db = getDb ? getDb() : {};
       const act = p => !['cerrado', 'cancelado'].includes(p.estatus);
-      h.send(req, res, 200, { clientes: (db.clientes || []).map(c => c.nombre).filter(Boolean), proyectos: (db.proyectos || []).filter(act).map(p => p.nombre).filter(Boolean) });
+      h.send(req, res, 200, { clientes: (db.clientes || []).map(c => c.nombre).filter(Boolean), proyectos: (db.proyectos || []).filter(act).map(p => p.nombre).filter(Boolean), materiales: ((db.inventario || {}).items || []).filter(i => !i.archivado).map(i => ({ id: i.id, nombre: i.nombre + (i.color ? ' · ' + i.color : ''), tipo: i.tipo, unidad: i.unidad })) });
       return true;
     }
     if (route === '/me' && method === 'GET') { h.send(req, res, 200, { edit, view, name: me.name }); return true; }

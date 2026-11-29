@@ -23,7 +23,7 @@ const TRUST_PROXY = process.env.TRUST_PROXY !== '0';
 const SESSION_MS = (+process.env.SESSION_DAYS || 7) * 864e5;
 const MAX_FAILS = 5, LOCK_MS = 15 * 60 * 1000;
 const MAX_BODY = 60 * 1024 * 1024, MAX_IMG = 6 * 1024 * 1024;
-const MODULES = ['clientes', 'proyectos', 'actividades', 'presupuesto', 'cobranza', 'fiscal', 'correo', 'produccion', 'taller', 'monitor'];
+const MODULES = ['clientes', 'proyectos', 'actividades', 'presupuesto', 'cobranza', 'fiscal', 'correo', 'produccion', 'taller', 'inventario', 'monitor'];
 const ROLES = ['admin', 'colaborador'];
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json' };
 
@@ -31,6 +31,7 @@ fs.mkdirSync(path.join(DATA_DIR, 'backups'), { recursive: true });
 fs.mkdirSync(UPLOADS, { recursive: true });
 const readJSONFile = (f, def) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return def; } };
 const store = require('./store')(DATA_DIR);
+try { const nMig = store.migrateFiles(); if (nMig) console.log(`Archivos movidos de la base a disco: ${nMig}`); } catch (e) { console.error('Migración de archivos:', e.message); }
 const BACKUPS = path.join(DATA_DIR, 'backups');
 
 /* ---------- Importación única desde la versión 5.0 (archivos JSON) ---------- */
@@ -74,6 +75,7 @@ function persistNotifs() { store.put('notifs', notifs); }
 function persistUsers() { store.put('users', users); }
 const prod = require('./prod')(store, () => db);
 const mail = require('./mail')(store, () => db);
+const backupMail = require('./backup')(store, mail);
 const docs = require('./docimport')(store, () => db);
 const receipts = require('./receipt')(store, docs);
 
@@ -170,11 +172,12 @@ function dbFor(u) {
   if (can(u, 'reporte')) out.reportes = db.reportes || [];
   else if (can(u, 'actividades') || can(u, 'proyectos')) out.reportes = (db.reportes || []).map(({ data, ...r }) => can(u, 'proyectos')
     ? { ...r, data: { componentes: ((data && data.componentes) || []).map(c => ({ sistema: c.sistema, estado: c.estado, observacion: c.observacion })) } } : r);
+  if (['inventario', 'proyectos', 'fiscal', 'produccion'].some(m => can(u, m))) out.inventario = db.inventario || { items: [] };
   out.catalogos = db.catalogos || null;
   out.colPrefs = (db.colPrefs || {})[u.username] || null;
   return out;
 }
-const PUT_PERM = { clientes: 'clientes', board: 'actividades', config: 'actividades', reportes: 'admin', presupuestos: 'presupuesto', proyectos: 'proyectos', cobranza: 'cobranza', movimientos: 'fiscal', facturas: ['cobranza', 'fiscal'], proveedores: ['correo', 'fiscal', 'cobranza'], catalogos: 'admin', seeded: null, colPrefs: null };
+const PUT_PERM = { clientes: 'clientes', board: 'actividades', config: 'actividades', reportes: 'admin', presupuestos: 'presupuesto', proyectos: 'proyectos', cobranza: 'cobranza', movimientos: 'fiscal', facturas: ['cobranza', 'fiscal'], proveedores: ['correo', 'fiscal', 'cobranza'], inventario: ['inventario', 'proyectos'], catalogos: 'admin', seeded: null, colPrefs: null };
 
 /* ---------- Validación de usuarios ---------- */
 function cleanUserInput(b, isNew) {
@@ -250,6 +253,7 @@ const server = http.createServer(async (req, res) => {
       if (await mail.handle(req, res, p, method, me, { send, readBody, can, headers })) return;
       if (await docs.handle(req, res, p, method, me, { send, readBody, can, headers })) return;
       if (await receipts.handle(req, res, p, method, me, { send, readBody, can, headers })) return;
+      if (await backupMail.handle(req, res, p, method, me, { send, readBody, can, headers })) return;
       if (p === '/api/db' && method === 'GET') return send(req, res, 200, dbFor(me));
 
       const m = /^\/api\/db\/([a-zA-Z]+)$/.exec(p);

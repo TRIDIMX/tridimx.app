@@ -1,5 +1,39 @@
 # TRIDI MX · Gestor (v6.6)
 
+## Novedades v7.0
+### Respaldo diario fuera del servidor (Monitor › Respaldos)
+- Cada día (hora configurable, CDMX) se envía por correo la base completa comprimida + los archivos nuevos (PDF, XML, comprobantes), en partes de 18 MB si hace falta. Reintenta cada hora si falla.
+- Botones «Enviar ahora» y «Descargar completo» (.tar.gz con base + archivos). El correo trae las instrucciones de restauración.
+- Variables opcionales: `BACKUP_EMAIL` (destino; por defecto MAIL_USER) y `BACKUP_HOUR` (por defecto 03:00). Se recomienda un destino fuera de Hostinger (Gmail).
+
+### Archivos fuera de la base
+- Los PDF/XML/comprobantes se guardan en `/data/files/` (antes iban en base64 dentro de la base). Los existentes se migran solos al arrancar.
+- Monitor › Respaldos muestra el tamaño de la base y de los archivos.
+
+### Inventario (nuevo módulo, permiso «Inventario»)
+- Filamento (g), resina (ml), artículos promocionales, otros consumibles y empaques (pza).
+- Compras con piezas × contenido y costo total → costo promedio; opción de registrar el gasto en Fiscal.
+- Salidas: consumo en proyecto, merma, ajuste por conteo. Mínimos con alerta (badge, Monitor).
+- Control Producción: nuevo campo «Material (inventario)» + consumo por pieza en cada trabajo; se descuenta solo conforme avanza el trabajo.
+
+### Rentabilidad por proyecto
+- Admin: Inventario › Tarifas de máquinas ($/hora de cada máquina).
+- Proyecto › tarjeta Rentabilidad: ingreso sin IVA (presupuestos + facturas) − material − horas máquina − gastos ligados en Fiscal = utilidad y margen, contra el margen presupuestado.
+- Fiscal › «Rentabilidad»: tabla de todos los proyectos.
+- Los montos solo se muestran a usuarios con Fiscal o administradores; los demás ven solo el material usado.
+
+### Seguimiento de presupuestos
+- Estados: sin enviar, enviado, dar seguimiento, aceptado, rechazado (con motivo) y vencido.
+- Se marca «Enviado» al mandarlo por correo; «Aceptado» en automático al pasar a Cobranza o ligarlo a un proyecto.
+- Bitácora de notas, próximo seguimiento, botón de WhatsApp al cliente.
+- Tablero: tasa de cierre (90 días), monto en negociación, pendientes, respuesta promedio y motivos de rechazo. Badge en el menú y alertas en Monitor.
+
+### Pantalla del taller en celular (v6.9.2)
+
+## Novedades v6.9.2
+- Pantalla del taller en celular: encabezado acomodado, línea de tiempo con desplazamiento horizontal (columna de máquinas fija) que se centra sola en la hora actual, paneles a lo ancho y textos legibles.
+- Registrar pago y foto de concepto: en celular el texto dice «Toca aquí…» en lugar de arrastrar / Ctrl+V.
+
 ## Novedades v6.9.1
 - Presupuesto → foto del concepto: ahora se puede **arrastrar y soltar** la imagen, **pegarla con Ctrl+V** o hacer clic en el recuadro (además de «Elegir imagen»).
 

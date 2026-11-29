@@ -22,6 +22,7 @@ const hashColor = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.c
 
 const I = (p, extra = '') => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ${extra}>${p}</svg>`;
 const ICON = {
+  box: I('<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>'),
   users: I('<path d="M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1"/><circle cx="9.5" cy="7.5" r="3.5"/><path d="M21 19v-1a4 4 0 0 0-3-3.87M15.5 4.13a3.5 3.5 0 0 1 0 6.75"/>'),
   kanban: I('<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 7v7M12 7v4M16 7v9"/>'),
   report: I('<path d="M9 4h6a1 1 0 0 1 1 1v1H8V5a1 1 0 0 1 1-1z"/><path d="M16 5h1.5A1.5 1.5 0 0 1 19 6.5v13a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19.5v-13A1.5 1.5 0 0 1 6.5 5H8"/><path d="m9 13 2 2 4-4M9 18h6"/>'),
@@ -118,8 +119,8 @@ const tintStyle = k => { const p = pal(k); return p.bg ? `--pbg:${p.bg};--pbd:${
 const COL_DEFAULTS = ['gris', 'azul', 'ambar', 'verde', 'morado', 'turquesa', 'rosa', 'marino'];
 
 /* ================= Sesión / API ================= */
-const ALL_MODS = ['clientes', 'proyectos', 'actividades', 'correo', 'presupuesto', 'cobranza', 'fiscal', 'produccion', 'taller', 'monitor'];
-const MOD_LABEL = { clientes: 'Clientes', proyectos: 'Proyectos', actividades: 'Actividades', correo: 'Correo', presupuesto: 'Presupuesto', cobranza: 'Cobranza', fiscal: 'Fiscal', produccion: 'Control Producción', taller: 'Pantalla del taller', monitor: 'Monitor' };
+const ALL_MODS = ['clientes', 'proyectos', 'actividades', 'correo', 'presupuesto', 'cobranza', 'fiscal', 'produccion', 'taller', 'inventario', 'monitor'];
+const MOD_LABEL = { clientes: 'Clientes', proyectos: 'Proyectos', actividades: 'Actividades', correo: 'Correo', presupuesto: 'Presupuesto', cobranza: 'Cobranza', fiscal: 'Fiscal', produccion: 'Control Producción', taller: 'Pantalla del taller', inventario: 'Inventario', monitor: 'Monitor' };
 let ME = null;
 const isAdmin = () => !!ME && ME.role === 'admin';
 const can = m => !!ME && (ME.role === 'admin' || (ME.modules || []).includes(m));
@@ -250,10 +251,10 @@ const Store = {
   async reload() {
     if (this.mode !== 'api') return;
     const fresh = await Api.req('GET', 'api/db');
-    ['clientes', 'board', 'reportes', 'presupuestos', 'proyectos', 'config', 'catalogos', 'cobranza', 'movimientos', 'proveedores', 'facturas'].forEach(k => { if (fresh[k] !== undefined && fresh[k] !== null) this.data[k] = fresh[k]; });
+    ['clientes', 'board', 'reportes', 'presupuestos', 'proyectos', 'config', 'catalogos', 'cobranza', 'movimientos', 'proveedores', 'facturas', 'inventario'].forEach(k => { if (fresh[k] !== undefined && fresh[k] !== null) this.data[k] = fresh[k]; });
   },
   save(key) {
-    const need = { clientes: 'clientes', board: 'actividades', config: 'actividades', reportes: 'reporte', presupuestos: 'presupuesto', proyectos: 'proyectos', cobranza: 'cobranza', movimientos: 'fiscal', facturas: ['cobranza', 'fiscal'], proveedores: ['correo', 'fiscal', 'cobranza'] }[key];
+    const need = { clientes: 'clientes', board: 'actividades', config: 'actividades', reportes: 'reporte', presupuestos: 'presupuesto', proyectos: 'proyectos', cobranza: 'cobranza', movimientos: 'fiscal', facturas: ['cobranza', 'fiscal'], proveedores: ['correo', 'fiscal', 'cobranza'], inventario: ['inventario', 'proyectos'] }[key];
     if (need && !(Array.isArray(need) ? need.some(x => can(x)) : can(need))) return;
     if (key === 'catalogos' && !isAdmin()) return;
     if (this.mode === 'api') {
@@ -387,6 +388,7 @@ const MODULES = [
   { k: 'fiscal', t: 'Fiscal', s: 'IVA, retenciones e ISR RESICO', icon: 'receipt', hue: 'h-indigo', render: renderFiscal },
   { k: 'produccion', t: 'Control Producción', s: 'Ocupación de impresoras', icon: 'printer', hue: 'h-teal', render: renderProduccion },
   { k: 'taller', t: 'Pantalla del taller', s: 'Vista TV', icon: 'eye', hue: 'h-slate', render: renderTaller },
+  { k: 'inventario', t: 'Inventario', s: 'Insumos y existencias', icon: 'box', hue: 'h-amber', render: renderInventario },
   { k: 'monitor', t: 'Monitor', s: 'Tiempo real', icon: 'pulse', hue: 'h-rose', adminOnly: true, render: renderMonitor },
   { k: 'usuarios', t: 'Usuarios', s: 'Accesos y perfiles', icon: 'shield', hue: 'h-navy', adminOnly: true, render: renderUsuarios }
 ];
@@ -397,7 +399,7 @@ const NAV_GROUPS = [
   { t: null, items: ['__home'] },
   { t: 'Operación', items: ['clientes', 'proyectos', 'actividades', 'correo'] },
   { t: 'Finanzas', items: ['presupuesto', 'cobranza', 'fiscal'] },
-  { t: 'Taller', items: ['produccion', 'taller'] },
+  { t: 'Taller', items: ['produccion', 'taller', 'inventario'] },
   { t: 'Administración', items: ['monitor', 'usuarios'] }
 ];
 const isMobile = () => matchMedia('(max-width: 760px)').matches;
@@ -411,7 +413,7 @@ function buildBand() { // nombre conservado: construye la barra lateral
     const html = g.items.map(item).join('');
     return html ? `<div class="sb-group">${g.t ? `<div class="sb-gt"><span>${esc(g.t)}</span></div>` : ''}${html}</div>` : '';
   }).join('');
-  markActive(); cobBadge();
+  markActive(); cobBadge(); budBadge(); if (can('inventario')) loadUsage().then(invBadge);
   if (can('correo')) fetch('/api/mail/groups', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(g => { if (g) mailBadge(g.unread); }).catch(() => {});
   if (window._sbBound) return; window._sbBound = true;
   $('#sbNav').addEventListener('click', e => {
@@ -2392,6 +2394,7 @@ function openProject(id) {
   window.scrollTo({ top: 0 });
 }
 function renderProjectDetail(stage, p) {
+  if (!INV.usage || Date.now() - INV.usageAt > 60000) loadUsage().then(() => { if (current === 'proyectos' && PS.view === 'detail' && PS.id === p.id && $('#rentCard')) { const c = $('#rentCard'); const d = document.createElement('div'); d.innerHTML = rentCardHTML(projById(p.id) || p); c.replaceWith(d.firstElementChild); } });
   const canEdit = can('proyectos'), pr = projProgress(p), h = projHealth(p), st = pestOf(p.estatus), dev = deviation(p);
   const cards = projCards(p.id).sort((a, b) => String(a.card.fecha || '').localeCompare(String(b.card.fecha || '')));
   const incs = projIncidents(p), reps = projReports(p), buds = projBudgets(p);
@@ -2467,6 +2470,7 @@ function renderProjectDetail(stage, p) {
           <div class="card-h"><h2>Documentos</h2></div>
           <div class="plinks">${p.documentos.map(dc => `<a class="plink" href="/api/docs/${esc(dc.id)}">${ICON.download}<span><b>${esc(dc.nombre)}</b><small>${esc(dc.tipo || '')}${dc.folio ? ' · ' + esc(dc.folio) : ''}${dc.total != null ? ' · $' + AGIS_money(dc.total) + ' ' + esc(dc.moneda || '') : ''}</small></span></a>`).join('')}</div>
         </div>` : ''}
+        ${rentCardHTML(p)}
         <div class="card">
           <div class="card-h"><h2>Datos comerciales</h2></div>
           <div class="kv">
@@ -2525,6 +2529,7 @@ function renderProjectDetail(stage, p) {
     const ul = e.target.closest('[data-budunlink]'); if (ul) { e.stopPropagation(); p.presupuestoIds = (p.presupuestoIds || []).filter(x => x !== ul.dataset.budunlink); const ub = Store.data.presupuestos.find(x => x.id === ul.dataset.budunlink); if (ub && ub.proyectoId === p.id) { ub.proyectoId = ''; Store.save('presupuestos'); } return save(); }
     const bd = e.target.closest('[data-bud]'); if (bd) return openBudget(bd.dataset.bud);
     const rerender = () => { if (PS.view === 'detail' && PS.id === p.id && current === 'proyectos') renderProyectos($('#stage')); };
+    if (e.target.closest('[data-act=pmat]')) return invSalida('', p.id, rerender);
     const rf = e.target.closest('[data-regfac]'); if (rf) { const dc = (p.documentos || []).find(x => x.id === rf.dataset.regfac); if (dc) registerProjFactura(p, dc, rerender); return; }
     const tc = e.target.closest('[data-tocob]'); if (tc) { addToCobranza(tc.dataset.tocob); toast('Presupuesto agregado a Cobranza'); return rerender(); }
     const of = e.target.closest('[data-openfac]'); if (of) return facturaDetail(of.dataset.openfac, rerender);
@@ -3194,7 +3199,7 @@ function composeMail(o) {
         const btn = m.querySelector('[data-send]'); btn.disabled = true; btn.lastChild.textContent = 'Enviando…';
         try {
           await mailApi('POST', '/send', { to: f('to').value, cc: f('cc').value, subject: f('subject').value, text: f('text').value, replyTo: o.replyTo || null, quoteHtml: o.quoteHtml || null, attachments: atts, firma: useSig });
-          close(); toast('Correo enviado'); if (current === 'correo') setTimeout(() => refreshMail(true), 1500);
+          close(); toast('Correo enviado'); if (o.onSent) { try { o.onSent(); } catch (_) {} } if (current === 'correo') setTimeout(() => refreshMail(true), 1500);
         } catch (e) { toast(e.message, true); btn.disabled = false; btn.lastChild.textContent = 'Enviar'; }
       };
     }
@@ -3209,7 +3214,8 @@ async function emailBudget(b) {
       to: String(c.email || '').split(/[,;\s]+/).filter(Boolean)[0] || '',
       subject: `Propuesta comercial ${b.folio || ''} · TRIDI MX`,
       text: `Hola ${c.nombre || ''},\n\nTe compartimos la propuesta comercial ${b.folio || ''}${b.titulo ? ' para ' + b.titulo : ''}.\nQuedamos atentos a cualquier duda.\n\nSaludos,\nTRIDI MX\n${BANK.tel} · ${BANK.correo}`,
-      attachments: [{ filename: budgetFile(b.folio), contentType: 'application/pdf', data: doc.output('datauristring').split(',')[1] }]
+      attachments: [{ filename: budgetFile(b.folio), contentType: 'application/pdf', data: doc.output('datauristring').split(',')[1] }],
+      onSent: () => markBudgetSent(Store.data.presupuestos.find(x => x.id === b.id) || b)
     });
   } catch (e) { toast(e.message || 'No se pudo generar el PDF', true); }
 }
@@ -3384,7 +3390,7 @@ function renderFiscal(stage) {
   <section class="panel" id="fiscal">
     <div class="view-head">
       <div><h1>Fiscal</h1><p>Entradas y salidas del negocio, con y sin factura. Los impuestos son un estimado informativo.</p></div>
-      <div class="actions">${isAdmin() ? `<button class="btn ghost" data-act="fimport">${ICON.download}Importar TRIDI Finanzas</button>` : ''}<button class="btn" data-act="fpdf">${ICON.pdf}Reporte PDF</button><button class="btn" data-act="fexport">${ICON.download}CSV</button><button class="btn" data-act="fegr">${ICON.plus}Egreso</button><button class="btn primary" data-act="fing">${ICON.plus}Ingreso</button></div>
+      <div class="actions">${isAdmin() ? `<button class="btn ghost" data-act="fimport">${ICON.download}Importar TRIDI Finanzas</button>` : ''}<button class="btn" data-act="frent">${ICON.pulse}Rentabilidad</button><button class="btn" data-act="fpdf">${ICON.pdf}Reporte PDF</button><button class="btn" data-act="fexport">${ICON.download}CSV</button><button class="btn" data-act="fegr">${ICON.plus}Egreso</button><button class="btn primary" data-act="fing">${ICON.plus}Ingreso</button></div>
     </div>
     <div class="fis-filters">
       <div class="seg" id="fPer"><button data-per="mes">Mes</button><button data-per="anio">Año</button><button data-per="todo">Todo</button></div>
@@ -3429,6 +3435,7 @@ function renderFiscal(stage) {
     if (a === 'fing') return movForm(null, 'ingreso');
     if (a === 'fegr') return movForm(null, 'egreso');
     if (a === 'fexport') return exportFiscal();
+    if (a === 'frent') { toast('Calculando…'); return loadUsage().then(rentReport); }
     if (a === 'fpdf') return fiscalReportDialog();
     if (a === 'fimport') return importFinanzas();
     if (a === 'fcats') return popMenu(e.target.closest('[data-act]'), [
@@ -3993,7 +4000,7 @@ async function analyzeReceipt(file) {
 function pagoStart() {
   openModal({
     title: 'Registrar pago', size: 'narrow',
-    body: `<div class="rp-drop" id="rpDrop" tabindex="0">${ICON.download.replace('width="20" height="20"', 'width="28" height="28"')}<b>Sube el comprobante de pago</b><small>PDF del banco o captura de pantalla (PNG / JPG)<br>Arrástralo aquí, haz clic, o pega la captura con <kbd>Ctrl</kbd>+<kbd>V</kbd></small></div>
+    body: `<div class="rp-drop" id="rpDrop" tabindex="0">${ICON.download.replace('width="20" height="20"', 'width="28" height="28"')}<b>Sube el comprobante de pago</b><small>PDF del banco o captura de pantalla (PNG / JPG)<br><span class="only-desk">Arrástralo aquí, haz clic, o pega la captura con <kbd>Ctrl</kbd>+<kbd>V</kbd></span><span class="only-touch">Toca aquí para elegirlo de tus archivos o fotos</span></small></div>
       <p class="meta-line" id="rpMsg" style="text-align:center;min-height:18px"></p>`,
     foot: `<button class="btn left" data-manual>Registrar sin comprobante</button><button class="btn" data-x>Cancelar</button>`,
     onMount(m, close) {
@@ -4205,6 +4212,512 @@ function budgetImportReview(r) {
     }
   });
 }
+
+/* ================= INVENTARIO de insumos ================= */
+/* Store.data.inventario = { items: [{ id, tipo, nombre, marca, material, color, unidad, minimo, costoUnit, archivado, notas, creado,
+     movs: [{ id, fecha, tipo: entrada|salida|ajuste, cantidad, costoTotal, costoUnit, motivo, proyectoId, proveedor, nota, movId, by, at }] }] }
+   Existencia = entradas − salidas ± ajustes − consumo de los trabajos de Control Producción (campo «Material» del trabajo) */
+const INV_TIPOS = {
+  filamento: { l: 'Filamento', u: 'g', ico: '🧵' }, resina: { l: 'Resina', u: 'ml', ico: '🧪' }, promocional: { l: 'Artículos promocionales', u: 'pza', ico: '🎁' },
+  consumible: { l: 'Otros consumibles', u: 'pza', ico: '🧰' }, empaque: { l: 'Empaques', u: 'pza', ico: '📦' }
+};
+const INV_UNITS = ['g', 'kg', 'ml', 'l', 'pza', 'm', 'hoja', 'rollo'];
+const INV = { tab: 'todos', q: '', usage: null, usageAt: 0 };
+const invData = () => (Store.data.inventario = Store.data.inventario || { items: [] });
+const invItems = () => (invData().items = invData().items || []);
+const invById = id => invItems().find(x => x.id === id);
+/* Uso de máquinas y material desde Control Producción (se pide al servidor y se guarda 60 s) */
+async function loadUsage(force) {
+  if (!force && INV.usage && Date.now() - INV.usageAt < 60000) return INV.usage;
+  try { const r = await fetch('/api/prod/usage', { credentials: 'same-origin' }); if (r.ok) { INV.usage = await r.json(); INV.usageAt = Date.now(); } } catch (e) {}
+  return INV.usage || { printers: [], jobs: [] };
+}
+const usageJobs = () => (INV.usage && INV.usage.jobs) || [];
+const startedJobs = () => { const now = Date.now(); return usageJobs().filter(j => Date.parse(j.inicio) <= now); };
+/* Consumo de un trabajo: proporcional a lo que ya avanzó (completo al terminar) */
+function jobFrac(j) { const s = Date.parse(j.inicio), e = Date.parse(j.fin), n = Date.now(); if (n >= e) return 1; if (n <= s) return 0; return (n - s) / Math.max(1, e - s); }
+function jobConsumo(j) { return j.material && j.material.id ? r2((+j.material.cant || 0) * jobFrac(j)) : 0; }
+function invStock(it) {
+  let st = 0;
+  (it.movs || []).forEach(m => { st += m.tipo === 'entrada' ? +m.cantidad || 0 : m.tipo === 'salida' ? -(+m.cantidad || 0) : +m.cantidad || 0; });
+  startedJobs().forEach(j => { if (j.material && j.material.id === it.id) st -= jobConsumo(j); });
+  return r2(st);
+}
+const invEstado = it => { const st = invStock(it); return st <= 0 ? 'agotado' : it.minimo && st <= +it.minimo ? 'bajo' : 'ok'; };
+const INV_EST = { ok: { l: 'Suficiente', c: '#15803d', bg: '#ecfdf3' }, bajo: { l: 'Bajo mínimo', c: '#b45309', bg: '#fff4e5' }, agotado: { l: 'Agotado', c: '#be1e1e', bg: '#fef1f1' } };
+const invPill = e => `<span class="cob-pill" style="--cc:${INV_EST[e].c};--cb:${INV_EST[e].bg}">${INV_EST[e].l}</span>`;
+const fmtQty = (n, u) => { n = r2(n); const s = (Math.abs(n) >= 100 ? Math.round(n) : n).toLocaleString('es-MX', { maximumFractionDigits: 2 }); const extra = u === 'g' && Math.abs(n) >= 1000 ? ` (${(n / 1000).toLocaleString('es-MX', { maximumFractionDigits: 2 })} kg)` : u === 'ml' && Math.abs(n) >= 1000 ? ` (${(n / 1000).toLocaleString('es-MX', { maximumFractionDigits: 2 })} l)` : ''; return `${s} ${u}${extra}`; };
+const invLabel = it => [it.nombre, it.color].filter(Boolean).join(' · ');
+function invLow() { return invItems().filter(it => !it.archivado && it.minimo && invEstado(it) !== 'ok'); }
+function invBadge() {
+  const el = $('.sb-item[data-mod=inventario]'); if (!el) return;
+  const n = can('inventario') ? invLow().length : 0;
+  let bd = el.querySelector('.sb-badge');
+  if (!n) { if (bd) bd.remove(); return; }
+  if (!bd) { bd = document.createElement('span'); bd.className = 'sb-badge'; el.appendChild(bd); }
+  bd.textContent = n; bd.title = `${n} insumo${n > 1 ? 's' : ''} bajo mínimo o agotado${n > 1 ? 's' : ''}`;
+}
+/* Proyectos ↔ trabajos: el programador guarda el nombre del proyecto */
+const projJobs = p => { const k = normKey(p.nombre); return usageJobs().filter(j => j.proyecto && normKey(j.proyecto) === k); };
+
+function renderInventario(stage) {
+  stage.innerHTML = `
+  <section class="panel" id="inventario">
+    <div class="view-head">
+      <div><h1>Inventario</h1><p>Filamento, resina, artículos promocionales, consumibles y empaques. El consumo de los trabajos de Control Producción se descuenta solo.</p></div>
+      <div class="actions"><button class="btn" data-act="iexport">${ICON.download}CSV</button>${isAdmin() ? `<button class="btn" data-act="itarifas">${ICON.printer}Tarifas de máquinas</button>` : ''}<button class="btn" data-act="inew">${ICON.plus}Nuevo insumo</button><button class="btn primary" data-act="ibuy">${ICON.download}Registrar compra</button></div>
+    </div>
+    <div class="kpis cob-kpis" id="iKpis"></div>
+    <div class="tabs" id="iTabs"></div>
+    <div class="toolbar"><div class="search">${ICON.search}<input class="input" id="iSearch" placeholder="Buscar insumo, material, color, marca…" value="${esc(INV.q)}"></div></div>
+    <div class="table-wrap"><div class="table-scroll"><table class="dt inv-dt"><thead><tr><th>Insumo</th><th>Tipo</th><th class="r">Existencia</th><th class="r">Mínimo</th><th class="r">Costo unit.</th><th class="r">Valor</th><th>Estado</th><th></th></tr></thead><tbody id="iBody"></tbody></table></div></div>
+  </section>`;
+  const root = $('#inventario');
+  $('#iSearch').addEventListener('input', debounce(e => { INV.q = e.target.value; drawInventario(); }, 160));
+  root.addEventListener('click', e => {
+    const t = e.target.closest('[data-itab]'); if (t) { INV.tab = t.dataset.itab; drawInventario(); return; }
+    const ib = e.target.closest('[data-iin]'); if (ib) { e.stopPropagation(); return invEntrada(ib.dataset.iin); }
+    const io = e.target.closest('[data-iout]'); if (io) { e.stopPropagation(); return invSalida(io.dataset.iout); }
+    const r = e.target.closest('[data-iid]'); if (r) return invDetail(r.dataset.iid);
+    const a = e.target.closest('[data-act]')?.dataset.act;
+    if (a === 'inew') return invForm();
+    if (a === 'ibuy') return invEntrada();
+    if (a === 'iexport') return invExport();
+    if (a === 'itarifas') return tarifasDialog();
+  });
+  drawInventario();
+  loadUsage(true).then(() => { if (current === 'inventario') drawInventario(); invBadge(); });
+}
+function drawInventario() {
+  if (!$('#inventario')) return;
+  const all = invItems().filter(it => !it.archivado);
+  const ym = todayISO().slice(0, 7);
+  const valor = all.reduce((a, it) => a + Math.max(0, invStock(it)) * (+it.costoUnit || 0), 0);
+  const low = invLow();
+  let cons = 0;
+  all.forEach(it => (it.movs || []).filter(m => m.tipo === 'salida' && String(m.fecha).startsWith(ym)).forEach(m => { cons += (+m.cantidad || 0) * (+m.costoUnit || +it.costoUnit || 0); }));
+  startedJobs().filter(j => j.material && String(j.inicio).slice(0, 7) === ym).forEach(j => { const it = invById(j.material.id); if (it) cons += jobConsumo(j) * (+it.costoUnit || 0); });
+  $('#iKpis').innerHTML = `
+    <div class="kpi"><small>Valor del inventario</small><b>$${AGIS_money(valor)}</b><span>${all.length} insumo${all.length === 1 ? '' : 's'} activos</span></div>
+    <div class="kpi ${low.length ? 'warn' : ''}"><small>Bajo mínimo / agotados</small><b>${low.length}</b><span>${low.length ? esc(low.slice(0, 2).map(invLabel).join(', ')) + (low.length > 2 ? '…' : '') : 'todo en orden'}</span></div>
+    <div class="kpi"><small>Consumo del mes</small><b>$${AGIS_money(cons)}</b><span>trabajos + salidas manuales</span></div>
+    <div class="kpi"><small>Trabajos con material</small><b>${startedJobs().filter(j => j.material).length}</b><span>registrados en Control Producción</span></div>`;
+  const tabs = [{ k: 'todos', l: 'Todos', f: () => true }, ...Object.entries(INV_TIPOS).map(([k, v]) => ({ k, l: v.l, f: it => it.tipo === k })), { k: 'bajo', l: 'Bajo mínimo', f: it => it.minimo && invEstado(it) !== 'ok' }, { k: 'arch', l: 'Archivados', f: () => true, arch: true }];
+  const tab = tabs.find(t => t.k === INV.tab) || tabs[0];
+  $('#iTabs').innerHTML = tabs.map(t => `<button class="tab ${t.k === tab.k ? 'on' : ''}" data-itab="${t.k}">${t.l} <span class="badge">${pad(invItems().filter(it => (t.arch ? it.archivado : !it.archivado) && t.f(it)).length)}</span></button>`).join('');
+  const q = normKey(INV.q);
+  const list = invItems().filter(it => (tab.arch ? it.archivado : !it.archivado) && tab.f(it)).filter(it => !q || normKey([it.nombre, it.marca, it.material, it.color, it.notas].join(' ')).includes(q)).sort((a, b) => (a.tipo + a.nombre).localeCompare(b.tipo + b.nombre));
+  $('#iBody').innerHTML = list.length ? list.map(it => {
+    const st = invStock(it), e = invEstado(it), pct = it.minimo ? Math.min(100, Math.max(0, st / (it.minimo * 3) * 100)) : null;
+    return `<tr class="cob-row" data-iid="${esc(it.id)}">
+      <td><div class="cname"><b>${esc(invLabel(it))}</b><small>${esc([it.marca, it.material].filter(Boolean).join(' · ') || '—')}</small></div></td>
+      <td><span class="chip">${INV_TIPOS[it.tipo] ? INV_TIPOS[it.tipo].l : esc(it.tipo)}</span></td>
+      <td class="r"><b class="mono">${fmtQty(st, it.unidad)}</b>${pct != null ? `<div class="inv-bar"><i style="width:${pct}%;background:${INV_EST[e].c}"></i></div>` : ''}</td>
+      <td class="r">${it.minimo ? fmtQty(it.minimo, it.unidad) : '—'}</td>
+      <td class="r">${it.costoUnit ? '$' + AGIS_money(it.costoUnit) + '<small>/' + esc(it.unidad) + '</small>' : '—'}</td>
+      <td class="r money">$${AGIS_money(Math.max(0, st) * (+it.costoUnit || 0))}</td>
+      <td>${invPill(e)}</td>
+      <td class="r nowrap"><button class="btn sm ghost" data-iin="${esc(it.id)}" title="Registrar compra / entrada">+ Entrada</button><button class="btn sm ghost" data-iout="${esc(it.id)}" title="Consumo, merma o ajuste">− Salida</button></td></tr>`;
+  }).join('') : `<tr><td colspan="8"><div class="empty" style="padding:30px">${ICON.box}<b>${invItems().length ? 'Sin insumos en esta vista' : 'Aún no hay insumos'}</b>${invItems().length ? '' : 'Da de alta tus filamentos, resinas, artículos y empaques con «Nuevo insumo».'}</div></td></tr>`;
+  invBadge();
+}
+function invForm(id, onDone) {
+  const ex = id && invById(id);
+  const it = ex ? { ...ex } : { tipo: INV.tab in INV_TIPOS ? INV.tab : 'filamento', nombre: '', marca: '', material: '', color: '', unidad: '', minimo: '', costoUnit: '', notas: '' };
+  if (!it.unidad) it.unidad = INV_TIPOS[it.tipo].u;
+  openModal({
+    title: ex ? 'Editar insumo' : 'Nuevo insumo',
+    body: `<div class="grid2">
+      <div class="field"><label>Tipo</label><select class="input" name="tipo">${Object.entries(INV_TIPOS).map(([k, v]) => `<option value="${k}" ${it.tipo === k ? 'selected' : ''}>${v.l}</option>`).join('')}</select></div>
+      <div class="field"><label>Nombre <span class="req">*</span></label><input class="input" name="nombre" value="${esc(it.nombre)}" maxlength="80" placeholder="Ej. PLA Silk, Resina estándar, Termo 600 ml"></div>
+      <div class="field"><label>Material / modelo</label><input class="input" name="material" value="${esc(it.material || '')}" maxlength="60" placeholder="PLA, PETG, ABS, acero…"></div>
+      <div class="field"><label>Color</label><input class="input" name="color" value="${esc(it.color || '')}" maxlength="40"></div>
+      <div class="field"><label>Marca / proveedor</label><input class="input" name="marca" value="${esc(it.marca || '')}" maxlength="60"></div>
+      <div class="field"><label>Unidad de control</label><select class="input" name="unidad">${INV_UNITS.map(u => `<option ${it.unidad === u ? 'selected' : ''}>${u}</option>`).join('')}</select><small class="meta-line">Filamento en g, resina en ml, artículos en pza.</small></div>
+      <div class="field"><label>Existencia mínima</label><input class="input" name="minimo" type="number" min="0" step="any" value="${esc(it.minimo)}" placeholder="Avisar cuando quede esto"></div>
+      <div class="field"><label>Costo por unidad</label><input class="input" name="costoUnit" type="number" min="0" step="any" value="${esc(it.costoUnit)}" placeholder="Se calcula con las compras"><small class="meta-line">Ej. rollo de 1,000 g a $350 → 0.35 por g.</small></div>
+      ${ex ? '' : `<div class="field"><label>Existencia inicial</label><input class="input" name="inicial" type="number" min="0" step="any" placeholder="0"></div>`}
+      <div class="field ${ex ? 'span2' : ''}"><label>Notas</label><input class="input" name="notas" value="${esc(it.notas || '')}" maxlength="200"></div>
+    </div>`,
+    foot: `${ex ? `<button class="btn left" data-arch>${ex.archivado ? 'Reactivar' : 'Archivar'}</button>` : ''}<button class="btn" data-x>Cancelar</button><button class="btn primary" data-save>${ICON.save}Guardar</button>`,
+    onMount(m, close) {
+      const f = n => m.querySelector(`[name=${n}]`);
+      f('tipo').onchange = () => { if (!ex) f('unidad').value = INV_TIPOS[f('tipo').value].u; };
+      const ar = m.querySelector('[data-arch]'); if (ar) ar.onclick = () => { ex.archivado = !ex.archivado; Store.save('inventario'); close(); drawInventario(); onDone && onDone(); };
+      m.querySelector('[data-save]').onclick = () => {
+        const nombre = f('nombre').value.trim(); if (!nombre) { f('nombre').classList.add('invalid'); f('nombre').focus(); return; }
+        const rec = { tipo: f('tipo').value, nombre, material: f('material').value.trim(), color: f('color').value.trim(), marca: f('marca').value.trim(), unidad: f('unidad').value, minimo: parseFloat(f('minimo').value) || 0, costoUnit: parseFloat(f('costoUnit').value) || 0, notas: f('notas').value.trim(), modificado: new Date().toISOString() };
+        if (ex) Object.assign(ex, rec);
+        else {
+          const ini = parseFloat(f('inicial').value) || 0, n = { id: uid(), creado: rec.modificado, movs: [], ...rec };
+          if (ini > 0) n.movs.push({ id: uid(), fecha: todayISO(), tipo: 'ajuste', cantidad: ini, motivo: 'Existencia inicial', costoUnit: rec.costoUnit, by: ME.username, at: rec.modificado });
+          invItems().push(n);
+        }
+        Store.save('inventario'); close(); toast(ex ? 'Insumo actualizado' : 'Insumo dado de alta'); drawInventario(); onDone && onDone();
+      };
+    }
+  });
+}
+const invOptions = (sel, filter = () => true) => Object.entries(INV_TIPOS).map(([k, v]) => { const its = invItems().filter(it => !it.archivado && it.tipo === k && filter(it)); return its.length ? `<optgroup label="${v.l}">${its.map(it => `<option value="${esc(it.id)}" ${it.id === sel ? 'selected' : ''}>${esc(invLabel(it))} · ${fmtQty(invStock(it), it.unidad)}</option>`).join('')}</optgroup>` : ''; }).join('');
+/* Compra / entrada: piezas × contenido, costo total, opcional gasto en Fiscal */
+function invEntrada(id) {
+  if (!invItems().some(it => !it.archivado)) { toast('Primero da de alta el insumo'); return invForm(); }
+  const fp = catList('formasPago');
+  openModal({
+    title: 'Registrar compra / entrada',
+    body: `<div class="grid2">
+      <div class="field span2"><label>Insumo <span class="req">*</span></label><select class="input" name="item"><option value="">Elegir…</option>${invOptions(id)}</select></div>
+      <div class="field"><label>Piezas compradas</label><input class="input" name="piezas" type="number" min="0" step="any" value="1"></div>
+      <div class="field"><label>Contenido por pieza <span class="u-lbl"></span></label><input class="input" name="cont" type="number" min="0" step="any" placeholder="Ej. 1000"></div>
+      <div class="field"><label>Cantidad total <span class="u-lbl"></span></label><input class="input" name="cant" type="number" min="0" step="any"></div>
+      <div class="field"><label>Costo total (lo que pagaste)</label><input class="input" name="costo" type="number" min="0" step="0.01" placeholder="0.00"></div>
+      <div class="field"><label>Fecha</label><input class="input" name="fecha" type="date" value="${todayISO()}"></div>
+      <div class="field"><label>Proveedor</label><input class="input" name="prov" maxlength="80"></div>
+      <div class="field span2"><label>Nota</label><input class="input" name="nota" maxlength="160"></div>
+      ${can('fiscal') ? `<label class="tq-check span2"><input type="checkbox" name="fis"><span>Registrar también el <b>gasto en Fiscal</b> (no lo marques si vas a importar la factura del proveedor)</span></label>
+      <div class="field span2 fis-only" hidden><label>Comprobante</label><select class="input" name="fac"><option value="si">Con factura (el costo incluye IVA)</option><option value="no">Sin factura</option></select></div>` : ''}
+    </div><p class="meta-line" id="eqInfo"></p>`,
+    foot: `<button class="btn" data-x>Cancelar</button><button class="btn primary" data-save>${ICON.save}Guardar entrada</button>`,
+    onMount(m, close) {
+      const f = n => m.querySelector(`[name=${n}]`);
+      const it = () => invById(f('item').value);
+      const sync = () => { const x = it(); $$('.u-lbl', m).forEach(s => s.textContent = x ? `(${x.unidad})` : ''); if (x && !f('cont').value) f('cont').value = x.tipo === 'filamento' ? 1000 : x.tipo === 'resina' ? 1000 : 1; calc(); };
+      const calc = () => { const p = parseFloat(f('piezas').value) || 0, c = parseFloat(f('cont').value) || 0; if (p && c) f('cant').value = r2(p * c); info(); };
+      const info = () => { const x = it(), q = parseFloat(f('cant').value) || 0, c = parseFloat(f('costo').value) || 0; m.querySelector('#eqInfo').innerHTML = x && q && c ? `Costo por ${esc(x.unidad)}: <b>$${(c / q).toFixed(4)}</b> · costo promedio nuevo: <b>$${invAvgCost(x, q, c).toFixed(4)}</b>` : ''; };
+      f('item').onchange = sync; f('piezas').oninput = calc; f('cont').oninput = calc; f('cant').oninput = info; f('costo').oninput = info;
+      const fis = f('fis'); if (fis) fis.onchange = () => { m.querySelector('.fis-only').hidden = !fis.checked; };
+      sync();
+      m.querySelector('[data-save]').onclick = () => {
+        const x = it(); if (!x) { f('item').classList.add('invalid'); return; }
+        const q = r2(parseFloat(f('cant').value) || 0); if (!(q > 0)) { f('cant').classList.add('invalid'); f('cant').focus(); return; }
+        const costo = r2(parseFloat(f('costo').value) || 0), fecha = f('fecha').value || todayISO(), now = new Date().toISOString();
+        if (costo > 0) x.costoUnit = Math.round(invAvgCost(x, q, costo) * 10000) / 10000;
+        const mv = { id: uid(), fecha, tipo: 'entrada', cantidad: q, costoTotal: costo, costoUnit: costo ? r2(costo / q * 10000) / 10000 : +x.costoUnit || 0, proveedor: f('prov').value.trim(), nota: f('nota').value.trim(), by: ME.username, at: now };
+        if (fis && fis.checked && costo > 0) {
+          const facV = f('fac').value === 'si', d = desglose(costo, facV, true, false), movId = uid();
+          Store.data.movimientos = Store.data.movimientos || [];
+          Store.data.movimientos.unshift({ id: movId, creado: now, modificado: now, tipo: 'egreso', fecha, categoria: 'Materia prima / insumos', descripcion: `Compra ${invLabel(x)} · ${fmtQty(q, x.unidad)}`, contraparte: mv.proveedor, clienteId: '', proyectoId: '', total: costo, facturado: facV, conIva: facV, conRet: false, ...d, retIva: 0, cuenta: facV ? catList('cuentas')[0] : (catList('cuentas')[1] || ''), forma: fp[0] || '', folio: '', notas: 'Desde Inventario', by: ME.username });
+          mv.movId = movId; Store.save('movimientos');
+        }
+        (x.movs = x.movs || []).push(mv);
+        Store.save('inventario'); close(); toast(`Entrada de ${fmtQty(q, x.unidad)} registrada`); drawInventario();
+      };
+    }
+  });
+}
+function invAvgCost(it, q, costo) { const st = Math.max(0, invStock(it)), cu = +it.costoUnit || 0; return st > 0 && cu > 0 ? (st * cu + costo) / (st + q) : costo / q; }
+/* Salida: consumo en proyecto, merma, venta, o ajuste por conteo físico */
+function invSalida(id, proyectoId, onDone) {
+  if (!invItems().some(it => !it.archivado)) { toast('Primero da de alta el insumo'); return invForm(); }
+  const projs = Store.data.proyectos.filter(p => !['cerrado'].includes(p.estatus) || p.id === proyectoId);
+  openModal({
+    title: proyectoId ? 'Registrar material usado' : 'Salida o ajuste de inventario',
+    body: `<div class="grid2">
+      <div class="field span2"><label>Insumo <span class="req">*</span></label><select class="input" name="item"><option value="">Elegir…</option>${invOptions(id)}</select></div>
+      ${proyectoId ? '<input type="hidden" name="motivo" value="proyecto">' : `<div class="field span2"><div class="seg" id="sMot"><button type="button" data-m="proyecto">Consumo en proyecto</button><button type="button" data-m="merma">Merma / falla</button><button type="button" data-m="conteo">Ajuste por conteo</button></div><input type="hidden" name="motivo" value="proyecto"></div>`}
+      <div class="field span2 m-proy"><label>Proyecto</label><select class="input" name="proy"><option value="">Sin proyecto</option>${projs.map(p => `<option value="${esc(p.id)}" ${p.id === proyectoId ? 'selected' : ''}>${esc(p.codigo)} · ${esc(p.nombre)}</option>`).join('')}</select></div>
+      <div class="field"><label class="q-lbl">Cantidad usada <span class="u-lbl"></span></label><input class="input" name="cant" type="number" min="0" step="any"></div>
+      <div class="field"><label>Fecha</label><input class="input" name="fecha" type="date" value="${todayISO()}"></div>
+      <div class="field span2"><label>Nota</label><input class="input" name="nota" maxlength="160"></div>
+    </div><p class="meta-line" id="sInfo"></p>`,
+    foot: `<button class="btn" data-x>Cancelar</button><button class="btn primary" data-save>${ICON.save}Guardar</button>`,
+    onMount(m, close) {
+      const f = n => m.querySelector(`[name=${n}]`), it = () => invById(f('item').value);
+      const ui = () => {
+        const mot = f('motivo').value, x = it();
+        $$('#sMot [data-m]', m).forEach(b => b.classList.toggle('on', b.dataset.m === mot));
+        m.querySelector('.m-proy').style.display = mot === 'proyecto' ? '' : 'none';
+        m.querySelector('.q-lbl').firstChild.textContent = mot === 'conteo' ? 'Existencia real contada ' : mot === 'merma' ? 'Cantidad perdida ' : 'Cantidad usada ';
+        $$('.u-lbl', m).forEach(s => s.textContent = x ? `(${x.unidad})` : '');
+        const q = parseFloat(f('cant').value) || 0;
+        m.querySelector('#sInfo').innerHTML = x ? `Existencia actual: <b>${fmtQty(invStock(x), x.unidad)}</b>${mot === 'conteo' && f('cant').value !== '' ? ` · diferencia: <b>${fmtQty(q - invStock(x), x.unidad)}</b>` : x.costoUnit && q ? ` · costo: <b>$${AGIS_money(q * x.costoUnit)}</b>` : ''}` : '';
+      };
+      const seg = m.querySelector('#sMot'); if (seg) seg.onclick = e => { const b = e.target.closest('[data-m]'); if (b) { f('motivo').value = b.dataset.m; ui(); } };
+      f('item').onchange = ui; f('cant').oninput = ui; ui();
+      m.querySelector('[data-save]').onclick = () => {
+        const x = it(); if (!x) { f('item').classList.add('invalid'); return; }
+        const mot = f('motivo').value, raw = parseFloat(f('cant').value);
+        if (!(raw >= 0) || (mot !== 'conteo' && !(raw > 0))) { f('cant').classList.add('invalid'); f('cant').focus(); return; }
+        const now = new Date().toISOString(), base = { id: uid(), fecha: f('fecha').value || todayISO(), nota: f('nota').value.trim(), costoUnit: +x.costoUnit || 0, by: ME.username, at: now };
+        if (mot === 'conteo') { const dif = r2(raw - invStock(x)); if (Math.abs(dif) < 0.005) { toast('La existencia ya coincide'); close(); return; } (x.movs = x.movs || []).push({ ...base, tipo: 'ajuste', cantidad: dif, motivo: 'Ajuste por conteo' }); }
+        else (x.movs = x.movs || []).push({ ...base, tipo: 'salida', cantidad: r2(raw), motivo: mot === 'merma' ? 'Merma / falla' : 'Consumo en proyecto', proyectoId: mot === 'proyecto' ? f('proy').value : '' });
+        Store.save('inventario'); close(); toast('Movimiento registrado'); if (current === 'inventario') drawInventario(); onDone && onDone();
+      };
+    }
+  });
+}
+function invDetail(id) {
+  const it = invById(id); if (!it) return;
+  const rows = [...(it.movs || []).map(m => ({ fecha: m.fecha, t: m.tipo, q: m.tipo === 'entrada' ? +m.cantidad : m.tipo === 'salida' ? -m.cantidad : +m.cantidad, txt: m.tipo === 'entrada' ? `Compra${m.proveedor ? ' · ' + m.proveedor : ''}${m.costoTotal ? ' · $' + AGIS_money(m.costoTotal) : ''}` : (m.motivo || '') + (m.proyectoId && projById(m.proyectoId) ? ' · ' + projById(m.proyectoId).nombre : ''), nota: m.nota, id: m.id })),
+    ...startedJobs().filter(j => j.material && j.material.id === id).map(j => ({ fecha: j.inicio.slice(0, 10), t: 'trabajo', q: -jobConsumo(j), txt: `Trabajo ${j.archivo}${j.proyecto ? ' · ' + j.proyecto : ''}${jobFrac(j) < 1 ? ' (en curso)' : ''}`, nota: '' }))].sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+  openModal({
+    title: invLabel(it), size: 'wide',
+    body: `<div class="imp-sum"><div><small>Existencia</small><b>${fmtQty(invStock(it), it.unidad)}</b></div><div><small>Mínimo</small><b>${it.minimo ? fmtQty(it.minimo, it.unidad) : '—'}</b></div><div><small>Costo unit.</small><b>${it.costoUnit ? '$' + (+it.costoUnit).toFixed(4) : '—'}</b></div><div><small>Valor</small><b>$${AGIS_money(Math.max(0, invStock(it)) * (+it.costoUnit || 0))}</b></div><div><small>Estado</small>${invPill(invEstado(it))}</div></div>
+      <div class="sec-h" style="margin-top:14px"><h2>Movimientos</h2><span class="meta-line">${INV_TIPOS[it.tipo] ? INV_TIPOS[it.tipo].l : ''}${it.marca ? ' · ' + esc(it.marca) : ''}${it.material ? ' · ' + esc(it.material) : ''}</span></div>
+      <div class="inv-movs">${rows.length ? rows.map(r => `<div class="inv-mv"><span class="mono">${fmtDate(r.fecha)}</span><span class="chip ${r.q > 0 ? 'ok' : ''}">${{ entrada: 'Entrada', salida: 'Salida', ajuste: 'Ajuste', trabajo: 'Producción' }[r.t]}</span><span class="t">${esc(r.txt)}${r.nota ? `<small>${esc(r.nota)}</small>` : ''}</span><b class="${r.q < 0 ? 'neg' : 'pos'}">${r.q > 0 ? '+' : ''}${fmtQty(r.q, it.unidad)}</b>${r.id ? `<button class="icon-btn danger" data-mdel="${esc(r.id)}" title="Eliminar movimiento">${ICON.trash}</button>` : '<span></span>'}</div>`).join('') : '<p class="meta-line">Sin movimientos.</p>'}</div>`,
+    foot: `<button class="btn left" data-edit>${ICON.edit}Editar insumo</button><button class="btn" data-out>− Salida / ajuste</button><button class="btn primary" data-in>+ Entrada</button>`,
+    onMount(m, close) {
+      m.querySelector('[data-edit]').onclick = () => { close(); setTimeout(() => invForm(id), 200); };
+      m.querySelector('[data-in]').onclick = () => { close(); setTimeout(() => invEntrada(id), 200); };
+      m.querySelector('[data-out]').onclick = () => { close(); setTimeout(() => invSalida(id), 200); };
+      m.addEventListener('click', async e => { const d = e.target.closest('[data-mdel]'); if (!d) return; if (!await confirmDialog('Eliminar movimiento', '¿Eliminar este movimiento? La existencia se recalcula.')) return; it.movs = it.movs.filter(x => x.id !== d.dataset.mdel); Store.save('inventario'); close(); drawInventario(); setTimeout(() => invDetail(id), 200); });
+    }
+  });
+}
+function invExport() {
+  const rows = [['Tipo', 'Insumo', 'Material', 'Color', 'Marca', 'Unidad', 'Existencia', 'Mínimo', 'Costo unitario', 'Valor', 'Estado']];
+  invItems().filter(it => !it.archivado).forEach(it => { const st = invStock(it); rows.push([INV_TIPOS[it.tipo] ? INV_TIPOS[it.tipo].l : it.tipo, it.nombre, it.material || '', it.color || '', it.marca || '', it.unidad, st, it.minimo || '', it.costoUnit || '', r2(Math.max(0, st) * (+it.costoUnit || 0)), INV_EST[invEstado(it)].l]); });
+  const csv = '\ufeff' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  download(`inventario-tridi-${todayISO()}.csv`, new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+}
+/* Tarifa por hora de cada máquina (luz, desgaste, mantenimiento): catalogos.tarifasMaquina */
+async function tarifasDialog() {
+  const U = await loadUsage(true), T = { ...((Store.data.catalogos || {}).tarifasMaquina || {}) };
+  const prs = U.printers.length ? U.printers : [...new Set(usageJobs().map(j => j.printerId))].map(id => ({ id, nombre: id }));
+  openModal({
+    title: 'Tarifas de máquinas', size: 'narrow',
+    body: `<p class="meta-line">Costo por hora de uso de cada máquina (luz, desgaste, refacciones, mantenimiento). Se multiplica por las horas de cada trabajo en Control Producción para calcular la rentabilidad de los proyectos.</p>
+      <div class="tar-list">${prs.map(p => `<label class="tar-row"><span><b>${esc(p.nombre)}</b><small>${esc({ '3d': '3D FDM', sla: '3D SLA', laser: 'Láser', uvdtf: 'UV DTF' }[p.tipo] || p.tipo || '')}</small></span><span class="tar-in">$<input class="input" type="number" min="0" step="0.5" data-tar="${esc(p.id)}" value="${T[p.id] ?? ''}" placeholder="0"><small>/ h</small></span></label>`).join('') || '<p class="meta-line">No hay máquinas configuradas en Control Producción.</p>'}</div>`,
+    foot: `<button class="btn" data-x>Cancelar</button><button class="btn primary" data-save>${ICON.save}Guardar</button>`,
+    onMount(m, close) {
+      m.querySelector('[data-save]').onclick = () => {
+        $$('[data-tar]', m).forEach(i => { const v = parseFloat(i.value); if (v > 0) T[i.dataset.tar] = v; else delete T[i.dataset.tar]; });
+        Store.data.catalogos = Store.data.catalogos || {}; Store.data.catalogos.tarifasMaquina = T; Store.save('catalogos'); close(); toast('Tarifas guardadas');
+      };
+    }
+  });
+}
+
+/* ================= RENTABILIDAD por proyecto ================= */
+/* Ingreso (sin IVA) − material − horas máquina − egresos ligados al proyecto */
+function projRent(p) {
+  const tar = (Store.data.catalogos || {}).tarifasMaquina || {};
+  const buds = projBudgets(p).filter(b => !(cobMap()[b.id] && cobMap()[b.id].cancelado));
+  const budIds = new Set(buds.map(b => b.id));
+  let ingreso = buds.reduce((a, b) => a + (+b.subtotal || r2((+b.total || 0) / 1.16)), 0), fuenteIng = buds.length ? `${buds.length} presupuesto${buds.length > 1 ? 's' : ''}` : '';
+  const facs = (Store.data.facturas || []).filter(f => f.proyectoId === p.id && f.tipo === 'emitida' && f.estado !== 'cancelada' && !(f.presupuestoId && budIds.has(f.presupuestoId)));
+  if (facs.length) { ingreso += facs.reduce((a, f) => a + (+f.subtotal || 0), 0); fuenteIng += (fuenteIng ? ' + ' : '') + `${facs.length} factura${facs.length > 1 ? 's' : ''}`; }
+  if (!ingreso && p.importe) { ingreso = r2(p.importe / 1.16); fuenteIng = 'importe del documento importado'; }
+  const jobs = projJobs(p).filter(j => Date.parse(j.inicio) <= Date.now());
+  let horas = 0, maquina = 0, sinTarifa = new Set(), matJobs = 0;
+  const mat = {};
+  jobs.forEach(j => {
+    const fr = jobFrac(j), h = (+j.horas || 0) * fr; horas += h;
+    if (tar[j.printerId]) maquina += h * tar[j.printerId]; else sinTarifa.add(j.printerId);
+    if (j.material && j.material.id) { const it = invById(j.material.id), q = jobConsumo(j); matJobs++; const k = j.material.id; mat[k] = mat[k] || { it, q: 0, costo: 0 }; mat[k].q += q; mat[k].costo += q * (+(it && it.costoUnit) || 0); }
+  });
+  invItems().forEach(it => (it.movs || []).filter(m => m.tipo === 'salida' && m.proyectoId === p.id).forEach(m => { const k = it.id; mat[k] = mat[k] || { it, q: 0, costo: 0 }; mat[k].q += +m.cantidad || 0; mat[k].costo += (+m.cantidad || 0) * (+m.costoUnit || +it.costoUnit || 0); }));
+  const material = Object.values(mat).reduce((a, x) => a + x.costo, 0);
+  const egr = [...(Store.data.movimientos || []).filter(m => m.tipo === 'egreso' && m.proyectoId === p.id), ...(typeof facturaMovs === 'function' ? facturaMovs().filter(m => m.tipo === 'egreso' && m.proyectoId === p.id) : [])];
+  const egresos = egr.reduce((a, m) => a + (m.facturado ? +m.subtotal || +m.total || 0 : +m.total || 0), 0);
+  const costo = material + maquina + egresos, util = ingreso - costo;
+  // margen presupuestado: conceptos con costo capturado
+  let presCosto = 0, presVenta = 0;
+  buds.forEach(b => ((b.data && b.data.partidas) || []).forEach(x => { const c = (+x.costo || 0) + (+x.manoObra || 0); if (c > 0) { presCosto += c * (+x.cantidad || 0); presVenta += (+x.precio || 0) * (+x.cantidad || 0); } }));
+  return { ingreso: r2(ingreso), fuenteIng, material: r2(material), mat: Object.values(mat), maquina: r2(maquina), horas: Math.round(horas * 10) / 10, sinTarifa: [...sinTarifa], egresos: r2(egresos), nEgr: egr.length, costo: r2(costo), util: r2(util), margen: ingreso ? util / ingreso * 100 : null, margenPres: presVenta ? (presVenta - presCosto) / presVenta * 100 : null, jobs: jobs.length, matJobs };
+}
+const pctTxt = v => v == null ? '—' : (Math.round(v * 10) / 10).toFixed(1) + '%';
+function rentCardHTML(p) {
+  const R = projRent(p), canMoney = can('fiscal') || isAdmin();
+  const matList = R.mat.length ? `<div class="pc-list">${R.mat.map(x => `<div class="pc-it"><span><b>${esc(x.it ? invLabel(x.it) : 'Material eliminado')}</b><small>${fmtQty(x.q, x.it ? x.it.unidad : '')}</small></span>${canMoney ? `<b class="mono">$${AGIS_money(x.costo)}</b>` : ''}</div>`).join('')}</div>` : '<p class="meta-line">Sin material registrado. Se toma del campo «Material» de los trabajos en Control Producción, o regístralo aquí.</p>';
+  return `<div class="card" id="rentCard">
+    <div class="card-h"><h2>${canMoney ? 'Rentabilidad' : 'Materiales usados'}</h2>${can('inventario') || can('proyectos') ? `<button class="btn sm" data-act="pmat">${ICON.plus}Material</button>` : ''}</div>
+    ${canMoney ? `<div class="rent-sum"><div><small>Ingreso (sin IVA)</small><b>$${AGIS_money(R.ingreso)}</b><span>${esc(R.fuenteIng || 'sin presupuesto ni factura')}</span></div>
+      <div><small>Costos</small><b>$${AGIS_money(R.costo)}</b><span>material + máquina + gastos</span></div>
+      <div class="${R.util < 0 ? 'neg' : 'pos'}"><small>Utilidad</small><b>$${AGIS_money(R.util)}</b><span>margen ${pctTxt(R.margen)}${R.margenPres != null ? ` · presupuestado ${pctTxt(R.margenPres)}` : ''}</span></div></div>
+      <div class="rent-rows">
+        <div><span>Material</span><b>$${AGIS_money(R.material)}</b></div>
+        <div><span>Máquina · ${R.horas} h en ${R.jobs} trabajo${R.jobs === 1 ? '' : 's'}</span><b>$${AGIS_money(R.maquina)}</b></div>
+        <div><span>Gastos ligados en Fiscal (${R.nEgr})</span><b>$${AGIS_money(R.egresos)}</b></div>
+      </div>
+      ${R.sinTarifa.length ? `<p class="meta-line">⚠ ${R.sinTarifa.length} máquina${R.sinTarifa.length > 1 ? 's' : ''} sin tarifa por hora${isAdmin() ? ' — configúrala en Inventario › Tarifas de máquinas' : ''}.</p>` : ''}` : ''}
+    <div class="sec-h" style="margin:12px 0 4px"><h2 style="font-size:12px">Material</h2></div>${matList}
+  </div>`;
+}
+function rentReport() {
+  const ps = Store.data.proyectos.filter(p => p.estatus !== 'prospecto').map(p => ({ p, R: projRent(p) })).filter(x => x.R.ingreso || x.R.costo).sort((a, b) => (b.R.ingreso || 0) - (a.R.ingreso || 0));
+  const tot = ps.reduce((a, x) => ({ ing: a.ing + x.R.ingreso, cos: a.cos + x.R.costo, ut: a.ut + x.R.util }), { ing: 0, cos: 0, ut: 0 });
+  openModal({
+    title: 'Rentabilidad por proyecto', size: 'wide',
+    body: `<div class="imp-sum"><div><small>Ingreso (sin IVA)</small><b>$${AGIS_money(tot.ing)}</b></div><div><small>Costos</small><b>$${AGIS_money(tot.cos)}</b></div><div><small>Utilidad</small><b>$${AGIS_money(tot.ut)}</b></div><div><small>Margen</small><b>${pctTxt(tot.ing ? tot.ut / tot.ing * 100 : null)}</b></div></div>
+      <div class="table-wrap" style="margin-top:12px"><div class="table-scroll"><table class="dt rent-dt"><thead><tr><th>Proyecto</th><th class="r">Ingreso</th><th class="r">Material</th><th class="r">Máquina</th><th class="r">Gastos</th><th class="r">Utilidad</th><th class="r">Margen</th><th class="r">Presup.</th></tr></thead><tbody>
+      ${ps.length ? ps.map(({ p, R }) => `<tr class="cob-row" data-gop="${esc(p.id)}"><td><div class="cname"><b>${esc(p.nombre)}</b><small>${esc(p.codigo)} · ${esc(p.clienteNombre || '')}</small></div></td><td class="r">$${AGIS_money(R.ingreso)}</td><td class="r">$${AGIS_money(R.material)}</td><td class="r">$${AGIS_money(R.maquina)}<small> ${R.horas}h</small></td><td class="r">$${AGIS_money(R.egresos)}</td><td class="r"><b class="${R.util < 0 ? 'neg' : ''}">$${AGIS_money(R.util)}</b></td><td class="r"><b class="${R.margen != null && R.margenPres != null && R.margen < R.margenPres - 5 ? 'neg' : ''}">${pctTxt(R.margen)}</b></td><td class="r">${pctTxt(R.margenPres)}</td></tr>`).join('') : '<tr><td colspan="8"><p class="meta-line" style="padding:14px">Sin proyectos con ingresos o costos registrados.</p></td></tr>'}
+      </tbody></table></div></div>
+      <p class="meta-line">Material: trabajos de Control Producción con material asignado + salidas de inventario al proyecto, a costo promedio. Máquina: horas × tarifa. Gastos: egresos de Fiscal y facturas de proveedor ligados al proyecto. «Presup.» es el margen de los conceptos que tienen costo capturado en el presupuesto; en rojo si el real está más de 5 puntos abajo.</p>`,
+    foot: `<button class="btn" data-x>Cerrar</button>`,
+    onMount(m, close) { m.addEventListener('click', e => { const g = e.target.closest('[data-gop]'); if (g && can('proyectos')) { close(); go('proyectos'); setTimeout(() => openProject(g.dataset.gop), 60); } }); }
+  });
+}
+
+/* ================= SEGUIMIENTO de presupuestos ================= */
+/* b.seg = { estado: enviado|aceptado|rechazado, enviado: fecha, respuesta: fecha, motivo, proximo: fecha, notas: [{fecha, nota, by}] }
+   Aceptado automático: si está en Cobranza o ligado a un proyecto. Vencido: enviado sin respuesta y pasó la vigencia. */
+const SEG_DIAS = 3;
+const SEG_EST = {
+  borrador: { l: 'Sin enviar', c: '#64748b', bg: '#f2f4f7' }, enviado: { l: 'Enviado', c: '#1d4ed8', bg: '#eef3ff' }, seguimiento: { l: 'Dar seguimiento', c: '#b45309', bg: '#fff4e5' },
+  aceptado: { l: 'Aceptado', c: '#15803d', bg: '#ecfdf3' }, rechazado: { l: 'Rechazado', c: '#be1e1e', bg: '#fef1f1' }, vencido: { l: 'Vencido', c: '#9aa1ad', bg: '#f5f6f8' }
+};
+const MOTIVOS_RECHAZO = ['Precio', 'Tiempo de entrega', 'Eligió otro proveedor', 'Proyecto cancelado / pospuesto', 'Sin respuesta', 'Otro'];
+const segPill = k => `<span class="cob-pill" style="--cc:${SEG_EST[k].c};--cb:${SEG_EST[k].bg}">${SEG_EST[k].l}</span>`;
+function budSeg(b) {
+  const s = b.seg || {}, today = todayISO();
+  const auto = !!(cobMap()[b.id] && !cobMap()[b.id].cancelado) || !!(b.proyectoId && projById(b.proyectoId) && projById(b.proyectoId).estatus !== 'prospecto');
+  let k = s.estado === 'rechazado' ? 'rechazado' : s.estado === 'aceptado' || auto ? 'aceptado' : s.estado === 'enviado' ? 'enviado' : 'borrador';
+  const dias = s.enviado && k === 'enviado' ? Math.max(0, daysFrom(s.enviado)) : 0;
+  if (k === 'enviado') {
+    if (b.vigenciaHasta && b.vigenciaHasta < today) k = 'vencido';
+    else if ((s.proximo && s.proximo <= today) || (!s.proximo && dias >= SEG_DIAS)) k = 'seguimiento';
+  }
+  return { k, dias, s, auto: auto && s.estado !== 'rechazado' };
+}
+const budPend = () => Store.data.presupuestos.filter(b => budSeg(b).k === 'seguimiento');
+function budBadge() {
+  const el = $('.sb-item[data-mod=presupuesto]'); if (!el) return;
+  const n = can('presupuesto') ? budPend().length : 0;
+  let bd = el.querySelector('.sb-badge');
+  if (!n) { if (bd) bd.remove(); return; }
+  if (!bd) { bd = document.createElement('span'); bd.className = 'sb-badge'; el.appendChild(bd); }
+  bd.textContent = n; bd.title = `${n} presupuesto${n > 1 ? 's' : ''} por dar seguimiento`;
+}
+function markBudgetSent(b) {
+  const s = b.seg = b.seg || {};
+  if (s.estado === 'aceptado' || s.estado === 'rechazado') return;
+  s.estado = 'enviado'; s.enviado = s.enviado || todayISO(); s.proximo = addDaysISO(todayISO(), SEG_DIAS);
+  (s.notas = s.notas || []).push({ fecha: todayISO(), nota: 'Enviado por correo', by: ME.username });
+  Store.save('presupuestos'); drawBudgets(); budBadge();
+}
+/* Diálogo de seguimiento de un presupuesto */
+function segDialog(id, onDone) {
+  const b = Store.data.presupuestos.find(x => x.id === id); if (!b) return;
+  const S = budSeg(b), s = { ...(b.seg || {}) }, cl = Store.data.clientes.find(c => c.id === b.clienteId) || {};
+  const wa = waNumber(cl.telefono);
+  const waTxt = encodeURIComponent(`Hola ${cl.nombre || ''}, ¿pudiste revisar la propuesta ${b.folio || ''}${b.titulo ? ' para ' + b.titulo : ''}? Quedo atento a cualquier duda. Saludos, TRIDI MX`);
+  let est = s.estado || (S.auto ? 'aceptado' : 'borrador');
+  openModal({
+    title: `Seguimiento · ${b.folio || 'Sin folio'}`,
+    body: `<div class="imp-head">${ICON.cash}<div><b>${esc(b.clienteNombre || 'Sin cliente')}</b><small>${esc(b.titulo || '')} · ${fmtDate(b.fecha)} · vigente hasta ${fmtDate(b.vigenciaHasta)}</small></div><b class="imp-tot">$${AGIS_money(b.total)} ${esc(b.moneda || '')}</b></div>
+      ${S.auto ? '<p class="meta-line">✓ Marcado como aceptado automáticamente (está en Cobranza o ligado a un proyecto).</p>' : ''}
+      <div class="field" style="margin-top:12px"><label>Estado</label><div class="seg" id="sgEst">${['borrador', 'enviado', 'aceptado', 'rechazado'].map(k => `<button type="button" data-e="${k}">${SEG_EST[k].l}</button>`).join('')}</div></div>
+      <div class="grid3">
+        <div class="field sg-env"><label>Enviado el</label><input class="input" type="date" id="sgF" value="${esc(s.enviado || '')}"></div>
+        <div class="field sg-env"><label>Próximo seguimiento</label><input class="input" type="date" id="sgP" value="${esc(s.proximo || '')}"></div>
+        <div class="field sg-resp"><label>Respuesta el</label><input class="input" type="date" id="sgR" value="${esc(s.respuesta || '')}"></div>
+        <div class="field sg-rech"><label>Motivo</label><select class="input" id="sgM"><option value="">Elegir…</option>${MOTIVOS_RECHAZO.map(x => `<option ${s.motivo === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+      </div>
+      <div class="sec-h" style="margin-top:8px"><h2>Bitácora</h2>${wa ? `<a class="btn sm ghost" target="_blank" rel="noopener" href="https://wa.me/${wa}?text=${waTxt}">${ICON.wa}WhatsApp al cliente</a>` : ''}</div>
+      <div class="sg-log">${(s.notas || []).slice().reverse().map(n => `<div><span class="mono">${fmtDate(n.fecha)}</span><span>${esc(n.nota)}</span><small>${esc(n.by || '')}</small></div>`).join('') || '<p class="meta-line">Sin notas.</p>'}</div>
+      <div class="sg-add"><input class="input" id="sgN" maxlength="200" placeholder="Ej. Llamé, lo revisa con su jefe el jueves"></div>`,
+    foot: `<button class="btn" data-x>Cancelar</button><button class="btn primary" data-save>${ICON.save}Guardar</button>`,
+    onMount(m, close) {
+      const ui = () => {
+        $$('#sgEst [data-e]', m).forEach(x => x.classList.toggle('on', x.dataset.e === est));
+        $$('.sg-env', m).forEach(x => x.style.display = est === 'borrador' ? 'none' : '');
+        m.querySelector('.sg-env + .sg-env').style.display = est === 'enviado' ? '' : 'none';
+        m.querySelector('.sg-resp').style.display = est === 'aceptado' || est === 'rechazado' ? '' : 'none';
+        m.querySelector('.sg-rech').style.display = est === 'rechazado' ? '' : 'none';
+      };
+      m.querySelector('#sgEst').onclick = e => { const x = e.target.closest('[data-e]'); if (!x) return; est = x.dataset.e;
+        if (est === 'enviado') { if (!m.querySelector('#sgF').value) m.querySelector('#sgF').value = todayISO(); if (!m.querySelector('#sgP').value) m.querySelector('#sgP').value = addDaysISO(todayISO(), SEG_DIAS); }
+        if ((est === 'aceptado' || est === 'rechazado') && !m.querySelector('#sgR').value) m.querySelector('#sgR').value = todayISO();
+        ui(); };
+      ui();
+      m.querySelector('[data-save]').onclick = () => {
+        const prev = (b.seg || {}).estado, n = m.querySelector('#sgN').value.trim();
+        if (est === 'rechazado' && !m.querySelector('#sgM').value) { m.querySelector('#sgM').classList.add('invalid'); return toast('Elige el motivo del rechazo', true); }
+        const seg = b.seg = { ...(b.seg || {}), estado: est === 'borrador' ? '' : est, enviado: est === 'borrador' ? '' : m.querySelector('#sgF').value || todayISO(), proximo: est === 'enviado' ? m.querySelector('#sgP').value : '', respuesta: est === 'aceptado' || est === 'rechazado' ? m.querySelector('#sgR').value || todayISO() : '', motivo: est === 'rechazado' ? m.querySelector('#sgM').value : '' };
+        seg.notas = seg.notas || [];
+        if (prev !== seg.estado && seg.estado) seg.notas.push({ fecha: todayISO(), nota: `Estado: ${SEG_EST[seg.estado].l}${seg.motivo ? ' (' + seg.motivo + ')' : ''}`, by: ME.username });
+        if (n) seg.notas.push({ fecha: todayISO(), nota: n, by: ME.username });
+        Store.save('presupuestos'); close(); toast('Seguimiento guardado'); drawBudgets(); budBadge(); onDone && onDone();
+      };
+    }
+  });
+}
+/* Tablero de seguimiento: tasa de cierre, monto en negociación, pendientes */
+const SG = { tab: 'abiertos' };
+function segBoard() {
+  const all = Store.data.presupuestos.map(b => ({ b, S: budSeg(b) }));
+  const desde = addDaysISO(todayISO(), -90);
+  const dec = all.filter(x => ['aceptado', 'rechazado'].includes(x.S.k) && String(x.S.s.respuesta || x.b.fecha) >= desde);
+  const acc = dec.filter(x => x.S.k === 'aceptado');
+  const tasa = dec.length ? acc.length / dec.length * 100 : null;
+  const abiertos = all.filter(x => ['enviado', 'seguimiento'].includes(x.S.k));
+  const neg = abiertos.reduce((a, x) => a + (x.b.moneda === 'USD' ? 0 : +x.b.total || 0), 0);
+  const resp = all.filter(x => x.S.s.enviado && x.S.s.respuesta).map(x => Math.max(0, (parseD(x.S.s.respuesta) - parseD(x.S.s.enviado)) / 864e5));
+  const motivos = {}; all.filter(x => x.S.k === 'rechazado').forEach(x => { const k = x.S.s.motivo || 'Sin motivo'; motivos[k] = (motivos[k] || 0) + 1; });
+  const tabs = [
+    { k: 'abiertos', l: 'En negociación', f: x => ['enviado', 'seguimiento'].includes(x.S.k) },
+    { k: 'seguimiento', l: 'Dar seguimiento', f: x => x.S.k === 'seguimiento' },
+    { k: 'borrador', l: 'Sin enviar', f: x => x.S.k === 'borrador' },
+    { k: 'aceptado', l: 'Aceptados', f: x => x.S.k === 'aceptado' },
+    { k: 'rechazado', l: 'Rechazados', f: x => x.S.k === 'rechazado' },
+    { k: 'vencido', l: 'Vencidos', f: x => x.S.k === 'vencido' },
+    { k: 'todos', l: 'Todos', f: () => true }
+  ];
+  const body = () => {
+    const tab = tabs.find(t => t.k === SG.tab) || tabs[0];
+    const list = all.filter(tab.f).sort((a, b) => String(a.S.s.proximo || a.b.fecha).localeCompare(String(b.S.s.proximo || b.b.fecha)));
+    return `<div class="tabs">${tabs.map(t => `<button class="tab ${t.k === tab.k ? 'on' : ''}" data-sgtab="${t.k}">${t.l} <span class="badge">${pad(all.filter(t.f).length)}</span></button>`).join('')}</div>
+      <div class="table-wrap"><div class="table-scroll"><table class="dt"><thead><tr><th>Folio</th><th>Cliente</th><th class="r">Total</th><th>Enviado</th><th>Próximo</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${list.length ? list.map(({ b, S }) => `<tr class="cob-row" data-sg="${esc(b.id)}"><td><div class="cname"><b class="mono">${esc(b.folio || '—')}</b><small>${esc(b.titulo || '')}</small></div></td><td>${esc(b.clienteNombre || '—')}</td><td class="r money">$${AGIS_money(b.total)}</td>
+        <td>${S.s.enviado ? fmtDate(S.s.enviado) + (S.dias ? `<small class="meta-line"> · hace ${S.dias} d</small>` : '') : '—'}</td><td>${S.s.proximo && ['enviado', 'seguimiento'].includes(S.k) ? fmtDate(S.s.proximo) : S.s.motivo ? `<small>${esc(S.s.motivo)}</small>` : '—'}</td><td>${segPill(S.k)}</td><td class="r"><button class="btn sm ghost" data-sg="${esc(b.id)}">Seguimiento</button></td></tr>`).join('') : '<tr><td colspan="7"><p class="meta-line" style="padding:14px">Nada en esta vista.</p></td></tr>'}
+      </tbody></table></div></div>`;
+  };
+  openModal({
+    title: 'Seguimiento de presupuestos', size: 'wide',
+    body: `<div class="imp-sum"><div><small>Tasa de cierre (90 días)</small><b>${tasa == null ? '—' : Math.round(tasa) + '%'}</b></div><div><small>En negociación</small><b>$${AGIS_money(neg)}</b></div><div><small>Por dar seguimiento</small><b>${all.filter(x => x.S.k === 'seguimiento').length}</b></div><div><small>Respuesta promedio</small><b>${resp.length ? Math.round(resp.reduce((a, x) => a + x, 0) / resp.length) + ' días' : '—'}</b></div></div>
+      ${Object.keys(motivos).length ? `<p class="meta-line" style="margin-top:8px">Motivos de rechazo: ${Object.entries(motivos).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${esc(k)} (${n})`).join(' · ')}</p>` : ''}
+      <div id="sgBody" style="margin-top:10px">${body()}</div>
+      <p class="meta-line">Se marcan como «Enviado» al mandarlos por correo desde el Gestor; «Aceptado» en automático al pasarlos a Cobranza o ligarlos a un proyecto. Sin fecha de próximo seguimiento, se avisa a los ${SEG_DIAS} días del envío.</p>`,
+    foot: `<button class="btn" data-x>Cerrar</button>`,
+    onMount(m) {
+      m.addEventListener('click', e => {
+        const t = e.target.closest('[data-sgtab]'); if (t) { SG.tab = t.dataset.sgtab; m.querySelector('#sgBody').innerHTML = body(); return; }
+        const r = e.target.closest('[data-sg]'); if (r) return segDialog(r.dataset.sg, () => { all.splice(0, all.length, ...Store.data.presupuestos.map(b => ({ b, S: budSeg(b) }))); m.querySelector('#sgBody').innerHTML = body(); });
+      });
+    }
+  });
+}
+
+/* ================= Respaldos (solo admin) ================= */
+async function apiJ(path, method = 'GET', body) {
+  const r = await fetch(path, { method, credentials: 'same-origin', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401) { sessionExpired(); throw new Error('Sesión expirada'); }
+  if (!r.ok) throw new Error(d.error || 'Error ' + r.status);
+  return d;
+}
+async function backupDialog() {
+  let S; try { S = await apiJ('/api/backup/status'); } catch (e) { return toast(e.message, true); }
+  const L = S.last, sz = S.sizes;
+  const lastTxt = !L ? '<span class="chip warn">Aún no se ha enviado ningún respaldo</span>'
+    : L.ok ? `<span class="chip ok">✓ ${fmtDate(L.day)} · ${esc(L.reason)}</span><small class="meta-line">${fmtBytes(L.dbBytes)} de base + ${L.files} archivo${L.files === 1 ? '' : 's'} nuevo${L.files === 1 ? '' : 's'} · ${L.mails} correo${L.mails === 1 ? '' : 's'} a ${esc(L.to)}</small>`
+    : `<span class="chip bad">Falló: ${esc(L.error || '')}</span><small class="meta-line">Se reintenta cada hora. Último exitoso: ${L.day ? fmtDate(L.day) : '—'}</small>`;
+  openModal({
+    title: 'Respaldos',
+    body: `<div class="bk-sizes"><div><small>Base de datos</small><b>${fmtBytes(sz.db)}</b></div><div><small>Archivos (PDF, XML, comprobantes)</small><b>${fmtBytes(sz.files)}</b><span>${sz.nFiles} archivos</span></div></div>
+      <div class="sec-h" style="margin-top:14px"><h2>Último respaldo por correo</h2></div><div class="bk-last">${lastTxt}</div>
+      ${S.mail ? '' : '<p class="imp-warn">' + ICON.lock + 'El correo no está configurado (MAIL_USER / MAIL_PASS): no se pueden enviar respaldos.</p>'}
+      <div class="sec-h" style="margin-top:14px"><h2>Configuración</h2></div>
+      <div class="grid2">
+        <div class="field span2"><label>Enviar a</label><input class="input" id="bkTo" type="email" value="${esc(S.cfg.to || '')}" placeholder="correo@ejemplo.com"><small class="meta-line">Usa un correo distinto al de Hostinger (p. ej. Gmail) para que el respaldo quede fuera del servidor.</small></div>
+        <div class="field"><label>Hora diaria (CDMX)</label><input class="input" id="bkH" type="time" value="${esc(S.cfg.hora || '03:00')}"></div>
+        <label class="tq-check" style="align-self:end"><input type="checkbox" id="bkOn" ${S.cfg.activo ? 'checked' : ''}><span>Respaldo diario activo</span></label>
+      </div>
+      <p class="meta-line">Cada día se envía la base completa comprimida y los archivos nuevos desde el respaldo anterior (en partes de 18 MB si hace falta). El correo incluye las instrucciones para restaurar.</p>`,
+    foot: `<a class="btn left" href="/api/backup/download">${ICON.download}Descargar completo</a><button class="btn" data-run>${ICON.receipt}Enviar ahora</button><button class="btn primary" data-save>${ICON.save}Guardar</button>`,
+    onMount(m, close) {
+      const cfg = () => ({ to: m.querySelector('#bkTo').value.trim(), hora: m.querySelector('#bkH').value || '03:00', activo: m.querySelector('#bkOn').checked });
+      m.querySelector('[data-save]').onclick = async () => { try { await apiJ('/api/backup/config', 'PUT', cfg()); toast('Configuración de respaldo guardada'); close(); } catch (e) { toast(e.message, true); } };
+      m.querySelector('[data-run]').onclick = async e => {
+        const b = e.currentTarget; b.disabled = true; b.textContent = 'Enviando…';
+        try { await apiJ('/api/backup/config', 'PUT', cfg()); const r = await apiJ('/api/backup/run', 'POST', {}); toast(`Respaldo enviado a ${r.to} (${r.mails} correo${r.mails > 1 ? 's' : ''})`); close(); }
+        catch (err) { toast(err.message, true); b.disabled = false; b.innerHTML = ICON.receipt + 'Enviar ahora'; }
+      };
+    }
+  });
+}
+
 /* ================= Módulos en construcción ================= */
 const SOON_INFO = {
   fiscal: { t: 'Fiscal', d: 'Ingresos y egresos (de TRIDI Finanzas), IVA trasladado y acreditable, retenciones, estimado de ISR RESICO, ventas con y sin factura, factura global y timbrado CFDI 4.0 vía PAC.', f: 'Fase 3' }
@@ -4268,6 +4781,8 @@ function monitorData() {
   activos.forEach(p => { const h = projHealth(p); if (h.k === 'bad' || h.k === 'warn') alerts.push({ lvl: h.k, t: p.nombre, d: h.l, go: () => openProject(p.id) }); });
   activos.forEach(p => { if (p.estatus === 'en_curso') { const last = projCards(p.id).reduce((a, x) => (x.card.updated || x.card.created || '') > a ? (x.card.updated || x.card.created || '') : a, p.updated || p.created || ''); if (last && daysBetween(localISO(new Date(last)), t) > 10) alerts.push({ lvl: 'warn', t: p.nombre, d: `Sin movimiento hace ${daysBetween(localISO(new Date(last)), t)} días`, go: () => openProject(p.id) }); } });
   vencidas.slice(0, 20).forEach(x => alerts.push({ lvl: 'bad', t: x.card.title, d: `Actividad vencida (${fmtShort(x.card.fecha)}) · ${x.col.name}`, go: () => openCard(x.card.id) }));
+  budPend().forEach(b => alerts.push({ lvl: 'warn', t: b.folio, d: `Dar seguimiento al presupuesto${b.clienteNombre ? ' de ' + b.clienteNombre : ''}`, go: () => segDialog(b.id) }));
+  if (can('inventario')) invLow().forEach(it => alerts.push({ lvl: invEstado(it) === 'agotado' ? 'bad' : 'warn', t: invLabel(it), d: `${INV_EST[invEstado(it)].l}: quedan ${fmtQty(invStock(it), it.unidad)}`, go: () => { go('inventario'); setTimeout(() => invDetail(it.id), 80); } }));
   porVencer.forEach(x => alerts.push({ lvl: 'warn', t: x.b.folio, d: x.dias === 0 ? 'Presupuesto vence hoy' : `Presupuesto vence en ${x.dias} día${x.dias > 1 ? 's' : ''}`, go: () => openBudget(x.b.id) }));
   return { activos, enCurso, vencidas, hoy, porVencer, porCobrar, porCobrarUSD, avgProg, alerts };
 }
@@ -4287,7 +4802,7 @@ function drawMonitor() {
   el.innerHTML = `
     <div class="mon-head">
       <div><h1>Monitor</h1><p>Actualizado ${pad(monAt.getHours())}:${pad(monAt.getMinutes())} · se refresca cada 30 s</p></div>
-      <div class="actions"><button class="btn" data-act="mrefresh">${ICON.reset}Actualizar</button><button class="btn primary" data-act="mtv">${document.body.classList.contains('tv') ? ICON.x + 'Salir de modo TV' : ICON.open + 'Modo TV'}</button></div>
+      <div class="actions">${isAdmin() ? `<button class="btn" data-act="mbackup">${ICON.save}Respaldos</button>` : ''}<button class="btn" data-act="mrefresh">${ICON.reset}Actualizar</button><button class="btn primary" data-act="mtv">${document.body.classList.contains('tv') ? ICON.x + 'Salir de modo TV' : ICON.open + 'Modo TV'}</button></div>
     </div>
     <div class="kpis">
       <div class="kpi"><small>Proyectos activos</small><b>${D.activos.length}</b><span>${D.enCurso.length} en curso</span></div>
@@ -4321,6 +4836,7 @@ function drawMonitor() {
     const a = e.target.closest('[data-act]')?.dataset.act;
     if (a === 'mrefresh') { try { await Store.reload(); } catch (_) {} drawMonitor(); toast('Monitor actualizado'); return; }
     if (a === 'mtv') { toggleTV(); return; }
+    if (a === 'mbackup') return backupDialog();
     const t = e.target.closest('[data-pid]'); if (t) { exitTV(); openProject(t.dataset.pid); return; }
     const al = e.target.closest('[data-al]'); if (al) { exitTV(); D.alerts[+al.dataset.al].go(); }
   };
@@ -4514,7 +5030,7 @@ function renderPresupuesto(stage) {
         </div>
       </div>
       <div class="card recent">
-        <b style="font-size:14px;display:block;margin-bottom:8px">Presupuestos guardados</b>
+        <div class="bud-h"><b style="font-size:14px">Presupuestos guardados</b><button class="btn sm ghost" data-act="bsegb">${ICON.pulse}Seguimiento</button></div>
         <div class="rep-list" id="budList"></div>
       </div>
     </aside>
@@ -4554,6 +5070,8 @@ function renderPresupuesto(stage) {
     const pe = e.target.closest('[data-pedit]'); if (pe) return partForm(+pe.dataset.pedit);
     const pd = e.target.closest('[data-pdel]'); if (pd) return delPart(+pd.dataset.pdel);
     const pu = e.target.closest('[data-pup]'); if (pu) { const i = +pu.dataset.pup; if (i > 0) { [PB.partidas[i - 1], PB.partidas[i]] = [PB.partidas[i], PB.partidas[i - 1]]; drawParts(); saveBudgetDraft(); } return; }
+    const bsg = e.target.closest('[data-bseg]'); if (bsg) { e.stopPropagation(); return segDialog(bsg.dataset.bseg); }
+    if (e.target.closest('[data-act=bsegb]')) return segBoard();
     const bo = e.target.closest('[data-bopen]'); if (bo) return openBudget(bo.dataset.bopen);
     const bm = e.target.closest('[data-bmore]'); if (bm) return budgetMenu(bm);
   });
@@ -4626,7 +5144,7 @@ function partForm(i) {
       <div class="field"><label>Línea de servicio <small class="meta-line">(interno, para reportes)</small></label><div style="display:flex;gap:6px"><select class="input" name="seccion">${opts('secciones', p.seccion)}</select>${gear('secciones')}</div></div>
       <div class="field"><label>Nota <small class="meta-line">(opcional, se imprime bajo la descripción)</small></label><input class="input" name="nota" value="${esc(p.nota || '')}" maxlength="160"></div>
       <div class="field span2"><label>Foto de referencia <small class="meta-line">(columna NOTAS del PDF)</small></label>
-        <div class="tq-photo" id="fDrop"><div class="tq-photo-prev" id="fPrev" title="Haz clic, arrastra una imagen o pega con Ctrl+V"></div><div class="tq-photo-side"><div style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn sm">${ICON.camera}<span>Elegir imagen</span><input type="file" accept="image/*" id="fIn" hidden></label><button type="button" class="btn sm ghost" id="fDel">${ICON.x}Quitar</button></div><small class="meta-line">o arrástrala aquí · pégala con <kbd>Ctrl</kbd>+<kbd>V</kbd></small></div></div></div>
+        <div class="tq-photo" id="fDrop"><div class="tq-photo-prev" id="fPrev" title="Haz clic, arrastra una imagen o pega con Ctrl+V"></div><div class="tq-photo-side"><div style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn sm">${ICON.camera}<span>Elegir imagen</span><input type="file" accept="image/*" id="fIn" hidden></label><button type="button" class="btn sm ghost" id="fDel">${ICON.x}Quitar</button></div><small class="meta-line only-desk">o arrástrala aquí · pégala con <kbd>Ctrl</kbd>+<kbd>V</kbd></small></div></div></div>
       <div class="field span2 internal-box">
         <div class="internal-h">${ICON.lock}<b>Uso interno</b><span class="meta-line">No aparece en la propuesta impresa</span></div>
         <div class="seg pm-seg" id="pmSeg"><button type="button" data-pm="costos">Calcular desde costos</button><button type="button" data-pm="directo">Precio directo</button></div>
@@ -4749,6 +5267,7 @@ function saveBudget(notify) {
   const rec = { id: PB.savedId || uid(), folio: PB.folio, fecha: PB.fecha, vigenciaHasta: PB.vigenciaHasta, clienteId: PB.clienteId, clienteNombre: PB.clienteNombre, titulo: PB.obra, subtotal: t.subtotal, iva: t.iva, retIsr: t.retIsr, total: t.total, moneda: PB.moneda, updated: new Date().toISOString(), by: ME.username, data: null };
   const old = Store.data.presupuestos.find(x => x.id === rec.id);
   if (old && old.proyectoId) rec.proyectoId = old.proyectoId;
+  if (old && old.seg) rec.seg = old.seg;
   PB.savedId = rec.id; rec.data = { ...PB };
   const i = Store.data.presupuestos.findIndex(x => x.id === rec.id);
   if (i >= 0) Store.data.presupuestos[i] = rec; else Store.data.presupuestos.unshift(rec);
@@ -4780,7 +5299,7 @@ function drawBudgets() {
   el.innerHTML = Store.data.presupuestos.length ? Store.data.presupuestos.map(b => `
     <div class="rep-item">
       <span class="est" style="background:#e6f8f3;color:#1a8f79">${ICON.cash.replace('width="20" height="20"', 'width="15" height="15"')}</span>
-      <div class="info" data-bopen="${b.id}" style="cursor:pointer"><b>${esc(b.folio || 'Sin folio')}</b><small>${fmtDate(b.fecha)} · ${esc(b.clienteNombre || '')} · $${AGIS_money(b.total)} ${esc(b.moneda || '')}</small></div>
+      <div class="info" data-bopen="${b.id}" style="cursor:pointer"><b>${esc(b.folio || 'Sin folio')}</b><small>${fmtDate(b.fecha)} · ${esc(b.clienteNombre || '')} · $${AGIS_money(b.total)} ${esc(b.moneda || '')}</small><span class="bud-seg" data-bseg="${b.id}">${segPill(budSeg(b).k)}</span></div>
       <button class="icon-btn" data-bmore="${b.id}">${ICON.more}</button>
     </div>`).join('') : `<div class="meta-line" style="padding:8px">Aún no hay presupuestos guardados.</div>`;
 }
@@ -4797,6 +5316,7 @@ function budgetMenu(btn) {
   const id = btn.dataset.bmore, b = Store.data.presupuestos.find(x => x.id === id);
   popMenu(btn, [
     { label: 'Abrir / editar', icon: 'open', run: () => openBudget(id) },
+    { label: 'Seguimiento…', icon: 'pulse', run: () => segDialog(id) },
     { label: 'Descargar PDF', icon: 'download', run: async () => { try { (await makeBudgetPDF(b.data)).save(budgetFile(b.folio)); } catch (e) { toast(e.message || 'Error al generar el PDF', true); } } },
     ...(can('correo') ? [{ label: 'Enviar por correo', icon: 'inbox', run: () => emailBudget(b) }] : []),
     ...(can('cobranza') ? [{ label: cobMap()[id] ? 'Ver en Cobranza' : 'Aprobado · enviar a Cobranza', icon: 'wallet', run: () => guardBudget(() => { if (!cobMap()[id]) { addToCobranza(id); toast('Agregado a Cobranza'); } go('cobranza'); setTimeout(() => cobDetail(id), 80); }) }] : []),
@@ -4818,7 +5338,8 @@ const MOD_INFO = [
   { k: 'cobranza', icon: 'wallet', d: 'Pagos, anticipos y saldos pendientes' },
   { k: 'fiscal', icon: 'receipt', d: 'Resumen fiscal y facturación' },
   { k: 'produccion', icon: 'printer', d: 'Programación de impresoras' },
-  { k: 'taller', icon: 'eye', d: 'Vista TV del taller. Por defecto solo administradores' }
+  { k: 'taller', icon: 'eye', d: 'Vista TV del taller. Por defecto solo administradores' },
+  { k: 'inventario', icon: 'box', d: 'Filamento, resina, promocionales, consumibles y empaques' }
 ];
 const PRESETS = [
   { l: 'Operador de taller', m: ['actividades', 'produccion'] },

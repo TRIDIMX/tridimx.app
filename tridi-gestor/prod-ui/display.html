@@ -52,7 +52,8 @@
   .right{ --hdr:6rem;}
 
   /* Línea de tiempo */
-  .tl-wrap{ position:relative; padding-top:1.5rem;}
+  .tl-wrap{ position:relative;}
+  .tl-inner{ position:relative; padding-top:1.5rem;}
   table.tl{ border-collapse:collapse; width:100%; table-layout:fixed;}
   table.tl th, table.tl td{ border:1px solid var(--line); padding:0;}
   table.tl thead th{ background:var(--navy-soft); color:#B9C6E3; font-weight:600; text-align:center; overflow:hidden;}
@@ -172,6 +173,54 @@
   .sup-lock .box{ max-width:min(780px,86vw); text-align:center; padding:4vh 4vw; border:3px solid #F26522; border-radius:18px; background:#1B2D4F; box-shadow:0 0 60px rgba(242,101,34,.35);}
   .sup-lock .ico{ font-size:clamp(40px,7vh,84px); line-height:1;}
   .sup-lock .msg{ margin-top:2vh; font-size:clamp(22px,4.2vh,52px); font-weight:800; line-height:1.25; color:#fff;}
+
+  /* ===== Celular / tableta vertical ===== */
+  @media (max-width: 820px){
+    html{ font-size:15px;}
+    :root{ --pcol:9.2rem;}
+    .screen{ padding:.7rem .7rem 1.2rem; gap:.7rem;}
+    .top{ flex-wrap:wrap; gap:.5rem .6rem;}
+    .brand{ flex:1 1 auto;}
+    .brand h1{ font-size:1.35rem;}
+    .clock-box{ order:2; text-align:right;}
+    .clock{ font-size:1.6rem;}
+    .clock .ap{ font-size:.8rem;}
+    .date{ font-size:.7rem;}
+    .spacer{ display:none;}
+    #shop-status, #tz-warn, #filter-chip{ order:3; flex:1 1 100%; justify-content:center; white-space:normal; text-align:center;}
+    #btn-filtros, #live{ order:4; flex:1 1 0; justify-content:center;}
+    .chip{ font-size:.75rem; padding:.4rem .7rem;}
+    .main{ grid-template-columns:minmax(0,1fr);}
+    .left, .right, .bottom > .panel{ min-width:0;}
+    .right{ position:static; height:auto; min-height:0;}
+    .right .panel{ max-height:26rem;}
+    .bottom{ height:auto; grid-template-columns:minmax(0,1fr);}
+    .bottom .panel{ max-height:24rem;}
+    .bottom .panel .scroll, .right .panel .scroll{ min-height:4rem;}
+    .panel{ padding:.7rem .75rem;}
+    .panel h2{ font-size:.72rem;}
+    /* Línea de tiempo: desplazamiento horizontal, columna de máquinas fija */
+    .tl-wrap{ overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:thin;}
+    .tl-inner{ width:calc(var(--pcol) + var(--ncols, 72) * 2.4rem);}
+    table.tl thead th.day-col{ font-size:.82rem; text-align:left; padding-left:.5rem; white-space:nowrap;}
+    table.tl thead th.hour-col b{ font-size:.7rem;}
+    table.tl thead th.hour-col i{ font-size:.55rem;}
+    table.tl tbody th, table.tl thead th.printer-col{ position:sticky; left:0; z-index:6; box-shadow:2px 0 0 var(--line);}
+    table.tl thead th.printer-col{ background:var(--navy-soft);}
+    table.tl tbody th{ font-size:.82rem;}
+    table.tl tbody th .st{ font-size:.58rem;}
+    table.tl td.cell{ height:2.5rem;}
+    table.tl td.filled{ font-size:.75rem;}
+    .now-flag{ font-size:.75rem;}
+    .legend{ font-size:.65rem;}
+    .jname{ font-size:.92rem;} .jmeta{ font-size:.7rem;}
+    .card .cn{ font-size:.75rem;} .card .cf{ font-size:.95rem;} .card .cs{ font-size:.7rem;}
+    .cards{ grid-template-columns:1fr;}
+    .fmodal-back{ padding:.6rem; align-items:stretch;}
+    .fm-grid{ grid-template-columns:1fr; gap:.6rem;}
+    .fm-item{ font-size:.9rem; padding:.45rem .2rem;}
+    .fm-foot{ flex-wrap:wrap;}
+  }
 </style>
 </head>
 <body>
@@ -197,10 +246,10 @@
   <div class="main">
     <div class="left">
       <section class="panel">
-        <div class="tl-wrap">
+        <div class="tl-wrap" id="tl-wrap"><div class="tl-inner">
           <table class="tl" id="tl"></table>
           <div class="now-line" id="now-line"><div class="now-flag" id="now-flag">--:--</div></div>
-        </div>
+        </div></div>
         <div class="legend"><span><span class="sw"></span>Fuera de horario de taller</span></div>
       </section>
 

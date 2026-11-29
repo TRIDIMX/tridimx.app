@@ -39,8 +39,49 @@ module.exports = function openStore(DATA_DIR) {
     return f;
   }
 
+  /* ---- Archivos (PDF, XML, comprobantes): en disco, no dentro de la base ----
+     DATA_DIR/files/<id> + metadatos en kv docmeta:<id>. Los doc:<id> antiguos (base64) se migran solos. */
+  const FILES = path.join(DATA_DIR, 'files');
+  fs.mkdirSync(FILES, { recursive: true });
+  const qDel = sql.prepare('DELETE FROM kv WHERE k = ?');
+  const safeId = id => /^[a-f0-9]{8,40}$/.test(String(id));
+  function putFile(id, meta, buf) {
+    if (!safeId(id)) throw new Error('id de archivo inválido');
+    const tmp = path.join(FILES, id + '.tmp');
+    fs.writeFileSync(tmp, buf); fs.renameSync(tmp, path.join(FILES, id));
+    put('docmeta:' + id, { nombre: String(meta.nombre || 'archivo').slice(0, 160), mime: meta.mime || 'application/octet-stream', size: buf.length, at: meta.at || new Date().toISOString() });
+  }
+  function getFile(id) {
+    if (!safeId(id)) return null;
+    const meta = get('docmeta:' + id, null);
+    if (meta) { try { return { ...meta, buf: fs.readFileSync(path.join(FILES, id)) }; } catch (e) { return null; } }
+    const old = get('doc:' + id, null);   // formato anterior (base64 en la base)
+    return old ? { nombre: old.nombre, mime: old.mime, at: old.at, buf: Buffer.from(old.data || '', 'base64') } : null;
+  }
+  function migrateFiles() {
+    const rows = sql.prepare("SELECT k FROM kv WHERE substr(k, 1, 4) = 'doc:'").all();
+    let n = 0;
+    for (const { k } of rows) {
+      const id = k.slice(4), d = get(k, null);
+      if (!d || !safeId(id)) continue;
+      try { putFile(id, d, Buffer.from(d.data || '', 'base64')); qDel.run(k); n++; } catch (e) { console.error('Migrar archivo', id, e.message); }
+    }
+    if (n) { try { sql.exec('VACUUM'); } catch (e) {} }
+    return n;
+  }
+  function filesSince(ms) {
+    return fs.readdirSync(FILES).filter(f => safeId(f)).map(f => { const st = fs.statSync(path.join(FILES, f)); return { id: f, size: st.size, mtime: st.mtimeMs }; }).filter(x => x.mtime >= ms);
+  }
+  function sizes() {
+    let files = 0, n = 0;
+    try { for (const f of fs.readdirSync(FILES)) { if (!safeId(f)) continue; files += fs.statSync(path.join(FILES, f)).size; n++; } } catch (e) {}
+    let db = 0; try { db = fs.statSync(file).size + (fs.existsSync(file + '-wal') ? fs.statSync(file + '-wal').size : 0); } catch (e) {}
+    const big = sql.prepare("SELECT k, length(v) AS n FROM kv ORDER BY n DESC LIMIT 6").all();
+    return { db, files, nFiles: n, top: big.map(r => ({ k: r.k, n: r.n })) };
+  }
+
   return {
-    file, raw: sql, get, put, tx, prefix, isEmpty, backup,
+    file, raw: sql, get, put, tx, prefix, isEmpty, backup, FILES, putFile, getFile, migrateFiles, filesSince, sizes,
     sessions: {
       save: (sid, username, exp) => sPut.run(sid, username, exp),
       remove: sid => sDel.run(sid),
