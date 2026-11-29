@@ -3898,6 +3898,82 @@ function facturaMovs() {
     total: f.tipo === 'recibida' ? +f.total || 0 : +f.total || 0, facturado: true, subtotal: +f.subtotal || 0, iva: +f.iva || 0, retIsr: f.tipo === 'emitida' ? +f.retIsr || 0 : 0, retIva: +f.retIva || 0, cuenta: catList('cuentas')[0], forma: f.formaPago || '', folio: f.uuid || f.folio, moneda: f.moneda || 'MXN' }));
 }
 
+/* ---- Importar presupuestos anteriores (PDF de Google Sheets, Excel o del propio Gestor) ---- */
+function importBudgetPick() {
+  guardBudget(() => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.pdf,application/pdf';
+    inp.onchange = async () => {
+      const f = inp.files[0]; if (!f) return;
+      if (f.size > 10 * 1048576) return toast('El archivo no debe pasar de 10 MB', true);
+      toast('Leyendo ' + f.name + '…');
+      try { budgetImportReview(await analyzeFile(f)); } catch (e) { toast(e.message, true); }
+    };
+    inp.click();
+  });
+}
+function budgetImportReview(r) {
+  const c = r.cliente, d = r.doc, parts = r.partidas || [];
+  const clientes = [...Store.data.clientes].sort((a, b) => a.nombre.localeCompare(b.nombre));
+  const sumParts = r2(parts.reduce((a, p) => a + r2((+p.cantidad || 0) * (+p.precio || 0)), 0));
+  const cuadra = d.subtotal == null || Math.abs(sumParts - d.subtotal) < 1;
+  const dupe = d.folio && Store.data.presupuestos.find(b => normFolio(b.folio) === normFolio(d.folio) && String(b.folio).toUpperCase() === String(d.folio).toUpperCase());
+  const money = n => n == null ? '—' : '$' + AGIS_money(n);
+  openModal({
+    title: 'Importar presupuesto anterior', size: 'wide',
+    body: `<div class="imp-head">${ICON.pdf}<div><b>${esc(d.folio || 'Sin folio detectado')}</b><small>${esc(r.archivo)} · ${d.fecha ? fmtDate(d.fecha) : 'sin fecha'}${r.proyecto.nombre ? ' · ' + esc(r.proyecto.nombre) : ''}</small></div><b class="imp-tot">${money(d.total)} ${esc(d.moneda || 'MXN')}</b></div>
+      ${dupe ? `<p class="imp-warn">${ICON.lock}Ya existe un presupuesto guardado con el folio ${esc(dupe.folio)}. Si continúas se guardará como otro registro.</p>` : ''}
+      <div class="sec-h" style="margin-top:14px"><span class="n">01</span><h2>Cliente</h2>${r.match ? `<span class="imp-ok">✓ Coincide con ${esc(r.match.nombre)} por ${esc(r.match.por)}</span>` : ''}</div>
+      <div class="seg imp-seg" id="biMode"><button type="button" data-bm="exist">Cliente existente</button><button type="button" data-bm="new">Crear cliente nuevo</button></div>
+      <div id="biExist" class="field"><select class="input" id="biCli"><option value="">Seleccionar…</option>${clientes.map(k => `<option value="${esc(k.id)}" ${r.match && r.match.id === k.id ? 'selected' : ''}>${esc(clientLabel(k))}</option>`).join('')}</select></div>
+      <div id="biNew" class="grid2">
+        <div class="field"><label>Nombre del cliente</label><input class="input ${c.nombre ? '' : 'imp-miss'}" id="biNom" value="${esc(c.nombre || c.razonSocial || '')}" placeholder="Falta · escribe el nombre"></div>
+        <div class="field"><label>RFC</label><input class="input mono ${c.rfc ? '' : 'imp-miss'}" id="biRfc" value="${esc(c.rfc || '')}" maxlength="13" placeholder="Opcional · llenar después"></div>
+      </div>
+      <div class="sec-h" style="margin-top:16px"><span class="n">02</span><h2>Conceptos detectados (${parts.length})</h2>${parts.length ? (cuadra ? '<span class="imp-ok">✓ Cuadra con el subtotal del PDF</span>' : `<span class="chip warn">Suman ${money(sumParts)} vs subtotal ${money(d.subtotal)}: revisa en el formulario</span>`) : ''}</div>
+      ${parts.length ? `<div class="bi-parts">${parts.map((p, i) => `<div><span class="mono">${String(i + 1).padStart(3, '0')}</span><span>${esc(p.descripcion || '(sin descripción)')}</span><small>${esc(p.unidad || '')} ${AGIS_money(p.cantidad)} × ${AGIS_money(p.precio)}</small><b>${money(r2(p.cantidad * p.precio))}</b></div>`).join('')}</div>`
+        : '<p class="imp-warn">' + ICON.lock + 'No se detectó la tabla de conceptos; se agregará un concepto por el subtotal para que lo detalles en el formulario.</p>'}
+      <div class="imp-sum"><div><small>Subtotal</small><b>${money(d.subtotal)}</b></div><div><small>IVA</small><b>${money(d.iva)}</b></div><div><small>Ret. ISR</small><b>${d.retIsr ? money(d.retIsr) : '—'}</b></div><div><small>Total</small><b>${money(d.total)}</b></div></div>
+      <p class="meta-line">Se llenará el formulario de Presupuesto en modo <b>precio directo</b> para que lo revises; nada se guarda hasta que presiones <b>Guardar</b>. El PDF original queda ligado al presupuesto.</p>`,
+    foot: `<button class="btn" data-x>Cancelar</button><button class="btn primary" data-go>${ICON.edit}Llenar formulario</button>`,
+    onMount(m, close) {
+      let mode = r.match ? 'exist' : 'new';
+      const setMode = k => { mode = k; $$('#biMode button', m).forEach(b => b.classList.toggle('on', b.dataset.bm === k)); m.querySelector('#biExist').hidden = k !== 'exist'; m.querySelector('#biNew').hidden = k !== 'new'; };
+      setMode(mode);
+      m.querySelector('#biMode').onclick = e => { const b = e.target.closest('[data-bm]'); if (b) setMode(b.dataset.bm); };
+      m.querySelector('[data-go]').onclick = () => {
+        let cli;
+        if (mode === 'exist') {
+          cli = Store.data.clientes.find(k => k.id === m.querySelector('#biCli').value);
+          if (!cli) { m.querySelector('#biCli').classList.add('invalid'); return toast('Elige el cliente o cambia a «Crear cliente nuevo»', true); }
+        } else {
+          const nom = m.querySelector('#biNom').value.trim(), rfc = m.querySelector('#biRfc').value.trim().toUpperCase();
+          if (!nom) { m.querySelector('#biNom').classList.add('invalid'); return; }
+          if (rfc && !RFC_RE.test(rfc)) { m.querySelector('#biRfc').classList.add('invalid'); return toast('RFC con formato inválido; corrígelo o déjalo vacío', true); }
+          const dup = rfc && !RFC_GENERICOS.includes(rfc) && Store.data.clientes.find(k => (k.rfc || '') === rfc);
+          if (dup) { setMode('exist'); m.querySelector('#biCli').value = dup.id; return toast(`El RFC ya es de ${dup.nombre}; se seleccionó ese cliente`, true); }
+          const now = new Date().toISOString(), falt = CLI_FIELDS.filter(x => x.k !== 'nombre' && !(x.k === 'rfc' && rfc)).map(x => x.l);
+          cli = { id: nextClientId(), creado: now, modificado: now, nombre: nom, rfc, razonSocial: '', regimen: '', cp: '', email: c.email || '', telefono: c.telefono || '', notas: `⚠ Por completar (importación de ${r.archivo}): ${falt.join(', ')}.`, porCompletar: true, pendientes: falt, demo: false };
+          Store.data.clientes.unshift(cli); Store.save('clientes');
+        }
+        const lines = parts.length ? parts : [{ descripcion: r.proyecto.nombre || 'Concepto importado (detallar)', unidad: 'SERVICIO', cantidad: 1, precio: d.subtotal || d.total || 0 }];
+        const rev = (/rev\.?\s?(\d+)$/i.exec(d.folio || '') || [])[1];
+        const fecha = d.fecha || todayISO();
+        PB = {
+          ...newBudget(), folio: d.folio || '', rev: rev ? +rev : 0, fecha, vigenciaHasta: d.vigencia || addDaysISO(fecha, VIGENCIA_DIAS),
+          clienteId: cli.id, clienteNombre: cli.nombre, clienteRfc: cli.rfc || '', obra: r.proyecto.nombre || '', lugar: r.proyecto.direccion || newBudget().lugar,
+          moneda: d.moneda === 'USD' ? 'USD' : 'MXN', iva: d.subtotal && d.iva != null ? Math.round(d.iva / d.subtotal * 100) : 16, personaMoral: !!(d.retIsr && d.retIsr > 0) || (cli.rfc || '').length === 12,
+          partidas: lines.map(p => ({ id: uid(), seccion: catList('secciones')[0], concepto: p.descripcion || 'Concepto', unidad: (p.unidad || 'PZA').toUpperCase(), cantidad: +p.cantidad || 1, nota: '', foto: null, costo: '', manoObra: 0, indirectos: 0, margen: 0, modo: 'directo', precio: r2(+p.precio || 0) })),
+          observaciones: (r.notas || []).length ? r.notas : NOTAS_DEFAULT(d.moneda === 'USD' ? 'USD' : 'MXN'),
+          docOrigen: { id: r.docId, nombre: r.archivo }, importado: true, savedId: null
+        };
+        budgetSnap = ''; saveBudgetDraft(); close();
+        if (current !== 'presupuesto') go('presupuesto', { keepBudget: true }); else renderPresupuesto($('#stage'));
+        toast('Formulario lleno: revisa los datos y presiona Guardar');
+      };
+    }
+  });
+}
 /* ================= Módulos en construcción ================= */
 const SOON_INFO = {
   fiscal: { t: 'Fiscal', d: 'Ingresos y egresos (de TRIDI Finanzas), IVA trasladado y acreditable, retenciones, estimado de ISR RESICO, ventas con y sin factura, factura global y timbrado CFDI 4.0 vía PAC.', f: 'Fase 3' }
@@ -4150,6 +4226,7 @@ function renderPresupuesto(stage) {
           <div class="tq-tag">Impresión 3D · Grabado Láser · Artículos Promocionales</div>
         </div>
         <div class="tq-band">Propuesta comercial</div>
+        ${PB.docOrigen ? `<div class="bi-src">${ICON.pdf}<span>${PB.importado && !PB.savedId ? '<b>Importado, sin guardar:</b> revisa y presiona Guardar · ' : 'Original: '}<a href="/api/docs/${esc(PB.docOrigen.id)}">${esc(PB.docOrigen.nombre)}</a></span></div>` : ''}
         <div class="grid2">
           <div class="field span2 tq-row1">
             <div class="field"><label>Folio</label><div style="display:flex;gap:6px"><input class="input mono" data-b="folio" placeholder="DW-111126-PRO-001-Rev.0"><button class="icon-btn" data-act="bfolio" title="Sugerir folio" style="height:42px;width:42px;border:1px solid var(--line);flex:none">${ICON.wand}</button></div></div>
@@ -4202,6 +4279,7 @@ function renderPresupuesto(stage) {
           <button class="btn primary" data-act="bpdf" style="justify-content:center;height:46px">${ICON.pdf}Generar PDF</button>
           <div style="display:flex;gap:8px"><button class="btn" data-act="bsave" style="flex:1;justify-content:center">${ICON.save}Guardar</button><button class="btn" data-act="bnew" style="flex:1;justify-content:center">${ICON.reset}Nuevo</button></div>
           ${can('correo') ? `<button class="btn" data-act="bmail" style="justify-content:center">${ICON.inbox}Enviar por correo</button>` : ''}
+          <button class="btn ghost" data-act="bimport" style="justify-content:center">${ICON.download}Importar PDF anterior</button>
         </div>
       </div>
       <div class="card recent">
@@ -4240,6 +4318,7 @@ function renderPresupuesto(stage) {
     if (a === 'bmail') { if (!saveBudget(false)) return; const rec = Store.data.presupuestos.find(x => x.id === PB.savedId); return rec && emailBudget(rec); }
     if (a === 'bsave') return saveBudget(true);
     if (a === 'bnew') return resetBudget();
+    if (a === 'bimport') return importBudgetPick();
     const od = e.target.closest('[data-odel]'); if (od) { PB.observaciones.splice(+od.dataset.odel, 1); drawObs(); saveBudgetDraft(); return; }
     const pe = e.target.closest('[data-pedit]'); if (pe) return partForm(+pe.dataset.pedit);
     const pd = e.target.closest('[data-pdel]'); if (pd) return delPart(+pd.dataset.pdel);

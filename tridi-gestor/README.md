@@ -1,5 +1,13 @@
 # TRIDI MX · Gestor (v6.6)
 
+## Novedades v6.7 — Importar presupuestos anteriores (PDF)
+- Presupuesto → botón **«Importar PDF anterior»** (presupuestos hechos en Google Sheets u otro sistema).
+- Extrae folio, revisión, fecha, vigencia, cliente, proyecto, conceptos (unidad, cantidad, precio, importe), notas, IVA y retención ISR.
+- Pantalla de revisión: cliente existente (auto-detectado por RFC / correo / nombre) o crear nuevo; valida que los conceptos cuadren con el subtotal; avisa si el folio ya existe.
+- «Llenar formulario» carga todo en modo **precio directo**; nada se guarda hasta presionar **Guardar**.
+- El PDF original queda ligado al presupuesto (descargable).
+- Solo PDFs con texto; los escaneados (imagen) no se pueden leer.
+
 ## Novedades v6.6
 - **Presupuesto · Precio directo**: en cada concepto se elige «Calcular desde costos» (como antes) o «Precio directo».
   En precio directo se escribe el precio unitario o el importe total al que se quiere llegar; si se captura el costo,

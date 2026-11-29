@@ -1136,3 +1136,9 @@ a.plink{text-decoration:none;color:inherit}
 .pm-seg{margin:8px 0 12px}
 .pm-direct{margin-bottom:6px}
 .formula b.neg{color:var(--bad)}
+/* ---------- v6.7: importar presupuestos anteriores ---------- */
+.bi-parts{border:1px solid var(--line-2);border-radius:12px;max-height:220px;overflow:auto}
+.bi-parts>div{display:grid;grid-template-columns:40px minmax(0,1fr) auto 110px;gap:10px;align-items:start;padding:8px 12px;border-top:1px solid var(--line-2);font-size:12.5px}
+.bi-parts>div:first-child{border-top:0}.bi-parts small{color:var(--muted);white-space:nowrap}.bi-parts b{text-align:right}
+.bi-src{display:flex;align-items:center;gap:8px;margin:-6px 0 14px;padding:8px 12px;border-radius:10px;background:var(--orange-soft);font-size:12.5px}
+.bi-src svg{width:16px;height:16px;color:var(--orange);flex:none}.bi-src a{color:var(--navy);font-weight:700}

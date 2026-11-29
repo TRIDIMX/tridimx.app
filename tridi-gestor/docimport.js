@@ -26,7 +26,7 @@ module.exports = function createImporter(store, getDb) {
   async function pdfLines(buf) {
     const { getDocumentProxy } = await import('unpdf');
     const pdf = await getDocumentProxy(new Uint8Array(buf));
-    const lines = [];
+    const lines = []; lines.rows = [];
     for (let p = 1; p <= Math.min(pdf.numPages, 8); p++) {
       const page = await pdf.getPage(p), tc = await page.getTextContent();
       const rows = [];
@@ -38,6 +38,7 @@ module.exports = function createImporter(store, getDb) {
       });
       rows.sort((a, b) => b.y - a.y).forEach(r => {
         r.parts.sort((a, b) => a.x - b.x);
+        lines.rows.push({ page: p, y: r.y, parts: r.parts.map(pt => ({ x: pt.x, s: pt.s.trim(), w: pt.w })) });
         let out = '', end = null;
         r.parts.forEach(pt => { if (end !== null && pt.x - end > 6) out += '   '; else if (end !== null && pt.x - end > 1.2) out += ' '; out += pt.s; end = pt.x + pt.w; });
         // texto con espaciado entre letras: "P R O P U E S T A" → "PROPUESTA"
@@ -155,6 +156,65 @@ module.exports = function createImporter(store, getDb) {
     };
   }
 
+  /* ---------- Tabla de conceptos por posición (cotizaciones de Google Sheets / Excel) ----------
+     La descripción puede ocupar varios renglones arriba y abajo del renglón con unidad, cantidad, precio e importe. */
+  const UNITS = /^(PZA|PZAS|PZ|PIEZA|PIEZAS|SERVICIO|SERV|LOTE|KIT|JUEGO|HORA|HRS?|M2|M|CM|KG|ACT|H87|E48|UNIDAD|U)$/i;
+  const isMoney = t => /^-?\$?\s?[0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})$|^-?\$?\s?[0-9]+\.[0-9]{2}$/.test(t) || /^\$\s?[0-9][0-9,]*$/.test(t);
+  const isNum = t => /^[0-9]+(?:[.,][0-9]+)?$/.test(t);
+  function tableItems(rowsAll) {
+    if (!rowsAll || !rowsAll.length) return [];
+    const hi = rowsAll.findIndex(r => { const t = r.parts.map(p => p.s).join(' '); return /(concepto|descripci[oó]n)/i.test(t) && /(importe|total|precio|p\.?\s*unit)/i.test(t); });
+    if (hi < 0) return [];
+    const head = rowsAll[hi], pg = head.page;
+    const notasX = (head.parts.find(p => /^notas?$/i.test(p.s)) || {}).x;
+    let end = rowsAll.findIndex((r, i) => i > hi && /sub\s?-?total|^total\b/i.test(r.parts.map(p => p.s).join(' ')));
+    if (end < 0) end = Math.min(rowsAll.length, hi + 60);
+    const body = rowsAll.slice(hi + 1, end).filter(r => r.page === pg).map(r => ({ y: r.y, parts: r.parts.filter(p => p.s && (notasX == null || p.x < notasX - 8)) })).filter(r => r.parts.length);
+    const anchors = [], texts = [];
+    body.forEach(r => {
+      const money = r.parts.filter(p => isMoney(p.s));
+      if (money.length) anchors.push({ y: r.y, parts: r.parts, desc: [] });
+      else texts.push(r);
+    });
+    if (!anchors.length) return [];
+    // texto de descripción en el renglón ancla
+    anchors.forEach(a => { const d = a.parts.filter(p => !isMoney(p.s) && !isNum(p.s) && !UNITS.test(p.s) && !/^\d{1,3}$/.test(p.s)); if (d.length) a.desc.push({ y: a.y, s: d.map(p => p.s).join(' ') }); });
+    // renglones de solo texto: al ancla más cercano verticalmente
+    texts.forEach(r => {
+      const txt = r.parts.filter(p => !UNITS.test(p.s) || r.parts.length > 1).map(p => p.s).join(' ').trim(); if (!txt) return;
+      let best = anchors[0], bd = Infinity; anchors.forEach(a => { const d = Math.abs(a.y - r.y); if (d < bd) { bd = d; best = a; } });
+      best.desc.push({ y: r.y, s: txt });
+    });
+    return anchors.map(a => {
+      const p = a.parts, money = p.filter(x => isMoney(x.s)).map(x => num(x.s));
+      const unidad = (p.find(x => UNITS.test(x.s)) || {}).s || '';
+      const nums = p.filter(x => isNum(x.s) && !isMoney(x.s));
+      const firstMoneyX = Math.min(...p.filter(x => isMoney(x.s)).map(x => x.x));
+      const qtyTok = nums.filter(x => x.x < firstMoneyX).pop();
+      const idx = nums.find(x => /^0*\d{1,3}$/.test(x.s) && x !== qtyTok && x.x < 60);
+      const importe = money[money.length - 1];
+      let cantidad = qtyTok ? parseFloat(qtyTok.s.replace(',', '.')) : null;
+      let precio = money.length >= 2 ? money[money.length - 2] : null;
+      if (precio == null && cantidad) precio = Math.round(importe / cantidad * 100) / 100;
+      if (cantidad == null && precio) cantidad = Math.round(importe / precio * 100) / 100;
+      if (cantidad == null) { cantidad = 1; precio = importe; }
+      const descripcion = a.desc.sort((x, y) => y.y - x.y).map(x => x.s).join(' ').replace(/\s+/g, ' ').trim();
+      return { descripcion, unidad: unidad.toUpperCase(), cantidad, precio, importe, indice: idx ? idx.s : '' };
+    }).filter(x => x.importe != null);
+  }
+  function notasOf(lines) {
+    const i = lines.findIndex(l => /notas\s*y\s*condiciones|condiciones\s*comerciales|t[eé]rminos\s*y\s*condiciones|observaciones/i.test(l));
+    if (i < 0) return [];
+    const out = [];
+    for (let k = i + 1; k < lines.length && out.length < 12; k++) {
+      const l = lines[k].trim();
+      if (/datos bancarios|^banco\b|clabe|p[aá]gina \d/i.test(l)) break;
+      if (/personas morales.*retenci|rentenci/i.test(l)) continue;
+      const t = l.replace(/^[•\-–·*]\s*/, '').trim(); if (t.length > 3) out.push(t);
+    }
+    return out;
+  }
+
   /* ---------- Empate con clientes existentes ---------- */
   function matchClient(c) {
     const clientes = getDb().clientes || [];
@@ -190,6 +250,11 @@ module.exports = function createImporter(store, getDb) {
       if (lines.join('').replace(/\s/g, '').length < 40) throw Object.assign(new Error('El PDF no tiene texto (parece escaneado). Sube el PDF original o el XML de la factura.'), { code: 422 });
       rawText = lines.join('\n');
       r = parseText(lines);
+      const tab = tableItems(lines.rows);
+      if (tab.length) { r.partidas = tab; r.conceptos = tab.map(t => ({ descripcion: t.descripcion, cantidad: t.cantidad, unidad: t.unidad, precio: t.precio, importe: t.importe })); }
+      r.notas = notasOf(lines);
+      const vig = lines.find(l => /vigencia|ncia hasta|v[aá]lid[oa] hasta/i.test(l));
+      if (vig) { const d = /(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/.exec(vig) || /(\d{4})-(\d{2})-(\d{2})/.exec(vig); if (d) r.doc.vigencia = d[0].includes('-') && d[1].length === 4 ? d[0] : `${d[3]}-${pad(d[2])}-${pad(d[1])}`; }
     }
     r.refs = refsOf(rawText, r);
     if (!r.proyecto.nombre) r.proyecto.nombre = r.conceptos[0] ? r.conceptos[0].descripcion.split(/[.,;]/)[0].slice(0, 70) : '';
@@ -204,7 +269,7 @@ module.exports = function createImporter(store, getDb) {
   }
 
   async function handle(req, res, p, method, me, h) {
-    const allowed = ['proyectos', 'cobranza', 'fiscal'].some(x => h.can(me, x));
+    const allowed = ['proyectos', 'cobranza', 'fiscal', 'presupuesto'].some(x => h.can(me, x));
     if (p === '/api/import/doc' && method === 'POST') {
       if (!allowed) { h.send(req, res, 403, { error: 'Sin permiso' }); return true; }
       const b = (await h.readBody(req, 16 * 1024 * 1024)) || {};
