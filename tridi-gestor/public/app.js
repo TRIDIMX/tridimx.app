@@ -4265,7 +4265,7 @@ function renderInventario(stage) {
   <section class="panel" id="inventario">
     <div class="view-head">
       <div><h1>Inventario</h1><p>Filamento, resina, artículos promocionales, consumibles y empaques. El consumo de los trabajos de Control Producción se descuenta solo.</p></div>
-      <div class="actions"><button class="btn" data-act="iexport">${ICON.download}CSV</button>${isAdmin() ? `<button class="btn" data-act="itarifas">${ICON.printer}Tarifas de máquinas</button>` : ''}<button class="btn" data-act="inew">${ICON.plus}Nuevo insumo</button><button class="btn primary" data-act="ibuy">${ICON.download}Registrar compra</button></div>
+      <div class="actions" id="iActs"></div>
     </div>
     <div class="kpis cob-kpis" id="iKpis"></div>
     <div class="tabs" id="iTabs"></div>
@@ -4283,10 +4283,12 @@ function renderInventario(stage) {
     if (a === 'inew') return invForm();
     if (a === 'ibuy') return invEntrada();
     if (a === 'iexport') return invExport();
-    if (a === 'itarifas') return tarifasDialog();
+    if (a === 'mqnew') return machForm();
+    if (a === 'mqkwh') return kwhDialog();
+    const mq = e.target.closest('[data-mq]'); if (mq) return machForm(mq.dataset.mq);
   });
   drawInventario();
-  loadUsage(true).then(() => { if (current === 'inventario') drawInventario(); invBadge(); });
+  Promise.all([loadUsage(true), loadProdCfg()]).then(() => { if (current === 'inventario') drawInventario(); invBadge(); });
 }
 function drawInventario() {
   if (!$('#inventario')) return;
@@ -4303,8 +4305,14 @@ function drawInventario() {
     <div class="kpi"><small>Consumo del mes</small><b>$${AGIS_money(cons)}</b><span>trabajos + salidas manuales</span></div>
     <div class="kpi"><small>Trabajos con material</small><b>${startedJobs().filter(j => j.material).length}</b><span>registrados en Control Producción</span></div>`;
   const tabs = [{ k: 'todos', l: 'Todos', f: () => true }, ...Object.entries(INV_TIPOS).map(([k, v]) => ({ k, l: v.l, f: it => it.tipo === k })), { k: 'bajo', l: 'Bajo mínimo', f: it => it.minimo && invEstado(it) !== 'ok' }, { k: 'arch', l: 'Archivados', f: () => true, arch: true }];
-  const tab = tabs.find(t => t.k === INV.tab) || tabs[0];
-  $('#iTabs').innerHTML = tabs.map(t => `<button class="tab ${t.k === tab.k ? 'on' : ''}" data-itab="${t.k}">${t.l} <span class="badge">${pad(invItems().filter(it => (t.arch ? it.archivado : !it.archivado) && t.f(it)).length)}</span></button>`).join('');
+  const tab = INV.tab === 'maquinas' ? { k: 'maquinas' } : tabs.find(t => t.k === INV.tab) || tabs[0];
+  $('#iTabs').innerHTML = `<button class="tab ${tab.k === 'maquinas' ? 'on' : ''}" data-itab="maquinas">${ICON.printer.replace('width="20" height="20"', 'width="15" height="15"')} Máquinas <span class="badge">${pad(machList().length)}</span></button><span class="tab-sep"></span>` + tabs.map(t => `<button class="tab ${t.k === tab.k ? 'on' : ''}" data-itab="${t.k}">${t.l} <span class="badge">${pad(invItems().filter(it => (t.arch ? it.archivado : !it.archivado) && t.f(it)).length)}</span></button>`).join('');
+  $('#iActs').innerHTML = tab.k === 'maquinas'
+    ? `<button class="btn" data-act="mqkwh" title="Precio de la luz para la tarifa sugerida">⚡ $${kwhPrecio()}/kWh</button>${can('produccion') ? `<button class="btn primary" data-act="mqnew">${ICON.plus}Nueva máquina</button>` : ''}`
+    : `<button class="btn" data-act="iexport">${ICON.download}CSV</button><button class="btn" data-act="inew">${ICON.plus}Nuevo insumo</button><button class="btn primary" data-act="ibuy">${ICON.download}Registrar compra</button>`;
+  $('#iSearch').placeholder = tab.k === 'maquinas' ? 'Buscar máquina, marca, modelo, serie…' : 'Buscar insumo, material, color, marca…';
+  if (tab.k === 'maquinas') return drawMaquinas();
+  $('#iBody').closest('table').querySelector('thead').innerHTML = '<tr><th>Insumo</th><th>Tipo</th><th class="r">Existencia</th><th class="r">Mínimo</th><th class="r">Costo unit.</th><th class="r">Valor</th><th>Estado</th><th></th></tr>';
   const q = normKey(INV.q);
   const list = invItems().filter(it => (tab.arch ? it.archivado : !it.archivado) && tab.f(it)).filter(it => !q || normKey([it.nombre, it.marca, it.material, it.color, it.notas].join(' ')).includes(q)).sort((a, b) => (a.tipo + a.nombre).localeCompare(b.tipo + b.nombre));
   $('#iBody').innerHTML = list.length ? list.map(it => {
@@ -4470,28 +4478,142 @@ function invExport() {
   const csv = '\ufeff' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
   download(`inventario-tridi-${todayISO()}.csv`, new Blob([csv], { type: 'text/csv;charset=utf-8' }));
 }
-/* Tarifa por hora de cada máquina (luz, desgaste, mantenimiento): catalogos.tarifasMaquina */
-async function tarifasDialog() {
-  const U = await loadUsage(true), T = { ...((Store.data.catalogos || {}).tarifasMaquina || {}) };
-  const prs = U.printers.length ? U.printers : [...new Set(usageJobs().map(j => j.printerId))].map(id => ({ id, nombre: id }));
+/* ---- Máquinas: alta / edición / baja (configuración de Control Producción) + datos de compra y tarifa ----
+   Datos base (alias, tipo, marca, modelo, multicolor, mantenimiento) → prod:config (los usa el programador y la pantalla del taller)
+   Compra, serie, tarifa, vida útil, potencia → Store.data.inventario.maquinas[id] (no se muestran en la pantalla del taller) */
+const MQ_TIPOS = { '3d': '3D FDM', sla: '3D SLA', laser: 'Láser', uvdtf: 'UV DTF' };
+const PROD_HORARIO_DEF = [0, 1, 2, 3, 4, 5, 6].map(d => ({ activo: d >= 1 && d <= 5, inicio: '09:00', fin: '18:00' }));
+const machInfo = id => ((invData().maquinas = invData().maquinas || {})[id] = invData().maquinas[id] || {});
+const machInfoR = id => (invData().maquinas || {})[id] || {};
+const machTarifa = id => +((invData().maquinas || {})[id] || {}).tarifa || +(((Store.data.catalogos || {}).tarifasMaquina || {})[id]) || 0;
+const kwhPrecio = () => +((invData().cfg || {}).kwh) || 3.5;
+let PRODCFG = null;
+async function loadProdCfg() {
+  if (!can('produccion')) return null;
+  try { const r = await fetch('/api/prod/config', { credentials: 'same-origin', cache: 'no-store' }); if (r.ok) PRODCFG = await r.json(); } catch (e) {}
+  return PRODCFG;
+}
+async function saveProdCfg(printers) {
+  const horario = Array.isArray(PRODCFG && PRODCFG.horario) && PRODCFG.horario.length === 7 ? PRODCFG.horario : PROD_HORARIO_DEF;
+  const r = await fetch('/api/prod/config', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ printers, horario }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'No se pudo guardar la máquina');
+  PRODCFG = { ...(PRODCFG || {}), printers, horario };
+}
+const machList = () => (PRODCFG && Array.isArray(PRODCFG.printers) ? PRODCFG.printers : ((INV.usage && INV.usage.printers) || []).map(p => ({ id: p.id, alias: p.nombre, tipo: p.tipo })));
+const machName = p => p.alias || [p.marca, p.modelo].filter(Boolean).join(' ') || p.id;
+const machHoras = id => r2(startedJobs().filter(j => j.printerId === id).reduce((a, j) => a + (+j.horas || 0) * jobFrac(j), 0));
+function drawMaquinas() {
+  const list = machList(), q = normKey(INV.q);
+  const rows = list.filter(p => !q || normKey([machName(p), p.marca, p.modelo, (machInfoR(p.id).serie || '')].join(' ')).includes(q));
+  $('#iBody').closest('table').querySelector('thead').innerHTML = '<tr><th>Máquina</th><th>Tipo</th><th>Estado</th><th class="r">Tarifa</th><th class="r">Horas trabajadas</th><th class="r">Costo de compra</th><th>Compra</th><th></th></tr>';
+  $('#iBody').innerHTML = rows.length ? rows.map(p => { const I = machInfoR(p.id), h = machHoras(p.id); return `<tr class="cob-row" data-mq="${esc(p.id)}">
+      <td><div class="cname"><b>${esc(machName(p))}</b><small>${esc([p.marca, p.modelo].filter(Boolean).join(' ') || '—')}${I.serie ? ' · S/N ' + esc(I.serie) : ''}</small></div></td>
+      <td><span class="chip">${esc(MQ_TIPOS[p.tipo] || p.tipo || '—')}${p.multicolor ? ' · MC' : ''}</span></td>
+      <td>${p.mantenimiento ? '<span class="cob-pill" style="--cc:#be1e1e;--cb:#fef1f1">Mantenimiento</span>' : '<span class="cob-pill" style="--cc:#15803d;--cb:#ecfdf3">Activa</span>'}</td>
+      <td class="r">${machTarifa(p.id) ? '$' + AGIS_money(machTarifa(p.id)) + '<small>/h</small>' : '<span class="chip warn">Sin tarifa</span>'}</td>
+      <td class="r">${h ? h.toLocaleString('es-MX', { maximumFractionDigits: 1 }) + ' h' : '—'}${I.vidaUtil && h ? `<small> · ${Math.round(h / I.vidaUtil * 100)}% vida útil</small>` : ''}</td>
+      <td class="r money">${I.costo ? '$' + AGIS_money(I.costo) : '—'}</td>
+      <td>${I.fechaCompra ? fmtDate(I.fechaCompra) : '—'}${I.movId ? ' <small class="meta-line">· en Fiscal</small>' : ''}</td>
+      <td class="r"><button class="btn sm ghost" data-mq="${esc(p.id)}">Editar</button></td></tr>`; }).join('')
+    : `<tr><td colspan="8"><div class="empty" style="padding:30px">${ICON.printer}<b>Sin máquinas</b>${can('produccion') ? 'Agrega tu primera máquina con «Nueva máquina».' : 'Las máquinas se configuran con el permiso de Control Producción.'}</div></td></tr>`;
+}
+async function machForm(id) {
+  if (can('produccion')) await loadProdCfg();
+  if (can('produccion') && PRODCFG && !Array.isArray(PRODCFG.printers) && !id && !await confirmDialog('Configuración de máquinas', 'Control Producción aún no tiene máquinas guardadas (usa las de ejemplo). Si continúas, la lista empezará solo con esta máquina. Ábrela primero en Control Producción si quieres conservar las de ejemplo.', 'Continuar', false)) return;
+  const list = machList(), ex = id && list.find(p => p.id === id);
+  const p = ex ? { ...ex } : { tipo: '3d', alias: '', marca: '', modelo: '', multicolor: false, mantenimiento: false };
+  const I = { ...(id ? machInfoR(id) : {}) };
+  const edit = can('produccion'), dis = edit ? '' : 'disabled';
+  const usedH = id ? machHoras(id) : 0, nJobs = id ? usageJobs().filter(j => j.printerId === id).length : 0;
   openModal({
-    title: 'Tarifas de máquinas', size: 'narrow',
-    body: `<p class="meta-line">Costo por hora de uso de cada máquina (luz, desgaste, refacciones, mantenimiento). Se multiplica por las horas de cada trabajo en Control Producción para calcular la rentabilidad de los proyectos.</p>
-      <div class="tar-list">${prs.map(p => `<label class="tar-row"><span><b>${esc(p.nombre)}</b><small>${esc({ '3d': '3D FDM', sla: '3D SLA', laser: 'Láser', uvdtf: 'UV DTF' }[p.tipo] || p.tipo || '')}</small></span><span class="tar-in">$<input class="input" type="number" min="0" step="0.5" data-tar="${esc(p.id)}" value="${T[p.id] ?? ''}" placeholder="0"><small>/ h</small></span></label>`).join('') || '<p class="meta-line">No hay máquinas configuradas en Control Producción.</p>'}</div>`,
-    foot: `<button class="btn" data-x>Cancelar</button><button class="btn primary" data-save>${ICON.save}Guardar</button>`,
+    title: ex ? `Máquina · ${machName(p)}` : 'Nueva máquina', size: 'wide',
+    body: `${edit ? '' : '<p class="imp-warn">' + ICON.lock + 'Solo usuarios con permiso de Control Producción pueden cambiar los datos de la máquina; aquí puedes capturar compra y tarifa.</p>'}
+      <div class="sec-h"><span class="n">01</span><h2>Máquina</h2>${ex ? `<span class="meta-line">${usedH.toLocaleString('es-MX', { maximumFractionDigits: 1 })} h trabajadas · ${nJobs} trabajo${nJobs === 1 ? '' : 's'}</span>` : ''}</div>
+      <div class="grid3">
+        <div class="field"><label>Alias <span class="req">*</span></label><input class="input" name="alias" value="${esc(p.alias || '')}" maxlength="40" placeholder="Ej. Centauri 7" ${dis}></div>
+        <div class="field"><label>Tipo</label><select class="input" name="tipo" ${dis}>${Object.entries(MQ_TIPOS).map(([k, v]) => `<option value="${k}" ${p.tipo === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="field mq-mc"><label>Multicolor</label><select class="input" name="multicolor" ${dis}><option value="no">No</option><option value="si" ${p.multicolor ? 'selected' : ''}>Sí</option></select></div>
+        <div class="field"><label>Marca</label><input class="input" name="marca" value="${esc(p.marca || '')}" maxlength="40" ${dis}></div>
+        <div class="field"><label>Modelo</label><input class="input" name="modelo" value="${esc(p.modelo || '')}" maxlength="40" ${dis}></div>
+        <div class="field"><label>No. de serie</label><input class="input" name="serie" value="${esc(I.serie || '')}" maxlength="60"></div>
+        <label class="tq-check span3"><input type="checkbox" name="mant" ${p.mantenimiento ? 'checked' : ''} ${dis}><span><b>En mantenimiento</b>: no recibe trabajos nuevos en Control Producción</span></label>
+      </div>
+      <div class="sec-h" style="margin-top:6px"><span class="n">02</span><h2>Compra</h2>${I.movId ? '<span class="imp-ok">✓ Registrada en Fiscal</span>' : ''}</div>
+      <div class="grid3">
+        <div class="field"><label>Costo de compra (total pagado)</label><input class="input" name="costo" type="number" min="0" step="0.01" value="${esc(I.costo || '')}" placeholder="0.00"></div>
+        <div class="field"><label>Fecha de compra</label><input class="input" name="fecha" type="date" value="${esc(I.fechaCompra || '')}"></div>
+        <div class="field"><label>Proveedor</label><input class="input" name="prov" value="${esc(I.proveedor || '')}" maxlength="80"></div>
+        ${can('fiscal') ? `<label class="tq-check span2"><input type="checkbox" name="fis" ${I.movId ? 'checked' : ''}><span>Registrar la compra como <b>gasto en Fiscal</b> (Equipo y mantenimiento)${I.movId ? ' · se actualiza el mismo movimiento' : ''}</span></label>
+        <div class="field mq-fis"><label>Comprobante</label><select class="input" name="fac"><option value="si" ${I.conFactura !== false ? 'selected' : ''}>Con factura (incluye IVA)</option><option value="no" ${I.conFactura === false ? 'selected' : ''}>Sin factura</option></select></div>` : ''}
+      </div>
+      <div class="sec-h" style="margin-top:6px"><span class="n">03</span><h2>Costo por hora</h2><span class="meta-line">para la rentabilidad de los proyectos</span></div>
+      <div class="grid3">
+        <div class="field"><label>Vida útil estimada (horas)</label><input class="input" name="vida" type="number" min="0" step="100" value="${esc(I.vidaUtil || '')}" placeholder="Ej. 5000"></div>
+        <div class="field"><label>Potencia promedio (W)</label><input class="input" name="watts" type="number" min="0" step="10" value="${esc(I.watts || '')}" placeholder="Ej. 350"></div>
+        <div class="field"><label>Mantenimiento por hora</label><input class="input" name="mant_h" type="number" min="0" step="0.1" value="${esc(I.mantHora || '')}" placeholder="refacciones, boquillas…"></div>
+        <div class="field"><label>Tarifa por hora <span class="req">*</span></label><div style="display:flex;gap:6px"><input class="input" name="tarifa" type="number" min="0" step="0.1" value="${esc(I.tarifa || machTarifa(id || '') || '')}" placeholder="0.00"><button type="button" class="btn sm" data-sug>Usar sugerida</button></div></div>
+        <div class="field span2"><label>&nbsp;</label><p class="meta-line" id="mqSug" style="margin:6px 0 0"></p></div>
+        <div class="field span3"><label>Notas</label><input class="input" name="notas" value="${esc(I.notas || '')}" maxlength="200"></div>
+      </div>`,
+    foot: `${ex && edit ? `<button class="btn danger left" data-del>${ICON.trash}Eliminar</button>` : ''}<button class="btn" data-x>Cancelar</button><button class="btn primary" data-save>${ICON.save}Guardar</button>`,
     onMount(m, close) {
-      m.querySelector('[data-save]').onclick = () => {
-        $$('[data-tar]', m).forEach(i => { const v = parseFloat(i.value); if (v > 0) T[i.dataset.tar] = v; else delete T[i.dataset.tar]; });
-        Store.data.catalogos = Store.data.catalogos || {}; Store.data.catalogos.tarifasMaquina = T; Store.save('catalogos'); close(); toast('Tarifas guardadas');
+      const f = n => m.querySelector(`[name=${n}]`);
+      const sug = () => { const c = +f('costo').value || 0, v = +f('vida').value || 0, w = +f('watts').value || 0, mh = +f('mant_h').value || 0; const dep = v ? c / v : 0, luz = w / 1000 * kwhPrecio(); return { t: r2(dep + luz + mh), dep, luz, mh }; };
+      const ui = () => {
+        m.querySelector('.mq-mc').style.display = f('tipo').value === '3d' ? '' : 'none';
+        const fs = f('fis'); if (fs) m.querySelector('.mq-fis').style.display = fs.checked ? '' : 'none';
+        const s = sug(); m.querySelector('#mqSug').innerHTML = s.t ? `Sugerida: <b>$${AGIS_money(s.t)}/h</b> = depreciación $${AGIS_money(s.dep)} + luz $${AGIS_money(s.luz)} (a $${kwhPrecio()}/kWh) + mantenimiento $${AGIS_money(s.mh)}` : 'Captura costo + vida útil y potencia para calcular una tarifa sugerida.';
+      };
+      m.addEventListener('input', ui); m.addEventListener('change', ui); ui();
+      m.querySelector('[data-sug]').onclick = () => { const s = sug(); if (s.t) f('tarifa').value = s.t; };
+      const del = m.querySelector('[data-del]');
+      if (del) del.onclick = async () => {
+        const future = usageJobs().filter(j => j.printerId === id && Date.parse(j.fin) > Date.now()).length;
+        if (future) return toast(`Tiene ${future} trabajo${future > 1 ? 's' : ''} programado${future > 1 ? 's' : ''}: reasígnalos o elimínalos en Control Producción primero (o márcala en mantenimiento)`, true);
+        if (!await confirmDialog('Eliminar máquina', `¿Eliminar <b>${esc(machName(p))}</b>? Su historial de trabajos terminados se conserva para la rentabilidad. Si solo está fuera de servicio, mejor márcala <b>En mantenimiento</b>.`)) return;
+        try { await saveProdCfg(machList().filter(x => x.id !== id)); delete invData().maquinas[id]; Store.save('inventario'); close(); toast('Máquina eliminada'); loadUsage(true).then(() => drawInventario()); }
+        catch (e) { toast(e.message, true); }
+      };
+      m.querySelector('[data-save]').onclick = async () => {
+        const alias = f('alias').value.trim();
+        if (edit && !alias && !f('marca').value.trim() && !f('modelo').value.trim()) { f('alias').classList.add('invalid'); f('alias').focus(); return; }
+        const mid = id || 'p_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+        if (edit) {
+          const core = { tipo: f('tipo').value, alias, marca: f('marca').value.trim(), modelo: f('modelo').value.trim(), multicolor: f('tipo').value === '3d' && f('multicolor').value === 'si', mantenimiento: f('mant').checked };
+          const list2 = machList().map(x => ({ ...x }));
+          if (ex) Object.assign(list2.find(x => x.id === id), core); else list2.push({ id: mid, ...core });
+          if (ex && ex.tipo !== core.tipo && usageJobs().some(j => j.printerId === id && Date.parse(j.fin) > Date.now()) && !await confirmDialog('Cambio de tipo', 'La máquina tiene trabajos programados de otro tipo. Revisa en Control Producción después de guardar.', 'Guardar', false)) return;
+          try { await saveProdCfg(list2); } catch (e) { return toast(e.message, true); }
+        }
+        const info = machInfo(mid), now = new Date().toISOString(), costo = r2(+f('costo').value || 0);
+        Object.assign(info, { serie: f('serie').value.trim(), costo, fechaCompra: f('fecha').value, proveedor: f('prov').value.trim(), vidaUtil: +f('vida').value || 0, watts: +f('watts').value || 0, mantHora: +f('mant_h').value || 0, tarifa: +f('tarifa').value || 0, notas: f('notas').value.trim(), modificado: now });
+        const fs = f('fis');
+        if (fs && can('fiscal')) {
+          Store.data.movimientos = Store.data.movimientos || [];
+          const exMov = info.movId && Store.data.movimientos.find(x => x.id === info.movId);
+          if (fs.checked && costo > 0) {
+            const facV = f('fac').value === 'si', d = desglose(costo, facV, true, false), nombre = alias || [f('marca').value, f('modelo').value].join(' ').trim();
+            const rec = { tipo: 'egreso', fecha: info.fechaCompra || todayISO(), categoria: 'Equipo y mantenimiento', descripcion: `Compra de máquina: ${nombre}${info.serie ? ' (S/N ' + info.serie + ')' : ''}`, contraparte: info.proveedor, clienteId: '', proyectoId: '', total: costo, facturado: facV, conIva: facV, conRet: false, ...d, retIva: 0, cuenta: facV ? catList('cuentas')[0] : (catList('cuentas')[1] || ''), forma: '', folio: '', notas: 'Desde Inventario › Máquinas', modificado: now, by: ME.username };
+            if (exMov) Object.assign(exMov, rec); else { info.movId = uid(); Store.data.movimientos.unshift({ id: info.movId, creado: now, ...rec }); }
+            info.conFactura = facV; Store.save('movimientos');
+          } else if (!fs.checked && exMov) {
+            if (await confirmDialog('Quitar de Fiscal', '¿Eliminar también el gasto de esta compra en Fiscal?', 'Eliminar')) { Store.data.movimientos = Store.data.movimientos.filter(x => x.id !== info.movId); delete info.movId; Store.save('movimientos'); }
+          }
+        }
+        Store.save('inventario'); close(); toast(ex ? 'Máquina actualizada' : 'Máquina agregada'); loadUsage(true).then(() => drawInventario());
       };
     }
   });
+}
+/* Precio de la luz para la tarifa sugerida */
+function kwhDialog() {
+  promptDialog('Precio de la luz', 'Pesos por kWh (recibo de CFE ÷ kWh consumidos)', String(kwhPrecio())).then(v => { if (v == null) return; const n = parseFloat(v); if (!(n > 0)) return toast('Escribe un número mayor a 0', true); invData().cfg = { ...(invData().cfg || {}), kwh: n }; Store.save('inventario'); toast('Precio de kWh guardado'); });
 }
 
 /* ================= RENTABILIDAD por proyecto ================= */
 /* Ingreso (sin IVA) − material − horas máquina − egresos ligados al proyecto */
 function projRent(p) {
-  const tar = (Store.data.catalogos || {}).tarifasMaquina || {};
   const buds = projBudgets(p).filter(b => !(cobMap()[b.id] && cobMap()[b.id].cancelado));
   const budIds = new Set(buds.map(b => b.id));
   let ingreso = buds.reduce((a, b) => a + (+b.subtotal || r2((+b.total || 0) / 1.16)), 0), fuenteIng = buds.length ? `${buds.length} presupuesto${buds.length > 1 ? 's' : ''}` : '';
@@ -4503,7 +4625,7 @@ function projRent(p) {
   const mat = {};
   jobs.forEach(j => {
     const fr = jobFrac(j), h = (+j.horas || 0) * fr; horas += h;
-    if (tar[j.printerId]) maquina += h * tar[j.printerId]; else sinTarifa.add(j.printerId);
+    const t = machTarifa(j.printerId); if (t) maquina += h * t; else sinTarifa.add(j.printerId);
     if (j.material && j.material.id) { const it = invById(j.material.id), q = jobConsumo(j); matJobs++; const k = j.material.id; mat[k] = mat[k] || { it, q: 0, costo: 0 }; mat[k].q += q; mat[k].costo += q * (+(it && it.costoUnit) || 0); }
   });
   invItems().forEach(it => (it.movs || []).filter(m => m.tipo === 'salida' && m.proyectoId === p.id).forEach(m => { const k = it.id; mat[k] = mat[k] || { it, q: 0, costo: 0 }; mat[k].q += +m.cantidad || 0; mat[k].costo += (+m.cantidad || 0) * (+m.costoUnit || +it.costoUnit || 0); }));
@@ -4530,7 +4652,7 @@ function rentCardHTML(p) {
         <div><span>Máquina · ${R.horas} h en ${R.jobs} trabajo${R.jobs === 1 ? '' : 's'}</span><b>$${AGIS_money(R.maquina)}</b></div>
         <div><span>Gastos ligados en Fiscal (${R.nEgr})</span><b>$${AGIS_money(R.egresos)}</b></div>
       </div>
-      ${R.sinTarifa.length ? `<p class="meta-line">⚠ ${R.sinTarifa.length} máquina${R.sinTarifa.length > 1 ? 's' : ''} sin tarifa por hora${isAdmin() ? ' — configúrala en Inventario › Tarifas de máquinas' : ''}.</p>` : ''}` : ''}
+      ${R.sinTarifa.length ? `<p class="meta-line">⚠ ${R.sinTarifa.length} máquina${R.sinTarifa.length > 1 ? 's' : ''} sin tarifa por hora${can('inventario') ? ' — configúrala en Inventario › Máquinas' : ''}.</p>` : ''}` : ''}
     <div class="sec-h" style="margin:12px 0 4px"><h2 style="font-size:12px">Material</h2></div>${matList}
   </div>`;
 }

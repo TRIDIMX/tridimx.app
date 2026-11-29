@@ -1227,3 +1227,5 @@ a.plink{text-decoration:none;color:inherit}
 .sg-log>div{display:grid;grid-template-columns:88px 1fr auto;gap:10px;padding:6px 0;border-top:1px solid var(--line-2);font-size:13px}
 .sg-log small{color:var(--muted)}
 .sg-add{margin-top:8px}
+
+.tab-sep{width:1px;align-self:stretch;background:var(--line-2);margin:6px 4px}

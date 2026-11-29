@@ -1,5 +1,12 @@
 # TRIDI MX · Gestor (v6.6)
 
+## Novedades v7.1 — Máquinas en Inventario
+- Inventario › pestaña **Máquinas**: agregar, editar y eliminar máquinas (requiere permiso de Control Producción; se guardan en la misma configuración que usa el programador y la pantalla del taller). Marcar en mantenimiento.
+- Datos de compra por máquina: costo, fecha, proveedor, número de serie; opción de **registrar la compra como gasto en Fiscal** (Equipo y mantenimiento), que se actualiza si cambias el costo.
+- Costo por hora: vida útil, potencia y mantenimiento → tarifa sugerida (depreciación + luz + mantenimiento); precio del kWh configurable. Reemplaza el diálogo «Tarifas de máquinas».
+- Horas trabajadas por máquina y % de vida útil consumida.
+- No se puede eliminar una máquina con trabajos programados; el historial de trabajos terminados se conserva.
+
 ## Novedades v7.0
 ### Respaldo diario fuera del servidor (Monitor › Respaldos)
 - Cada día (hora configurable, CDMX) se envía por correo la base completa comprimida + los archivos nuevos (PDF, XML, comprobantes), en partes de 18 MB si hace falta. Reintenta cada hora si falla.
