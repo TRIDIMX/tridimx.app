@@ -22,6 +22,7 @@ const hashColor = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.c
 
 const I = (p, extra = '') => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ${extra}>${p}</svg>`;
 const ICON = {
+  share: I('<path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/>'),
   box: I('<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>'),
   users: I('<path d="M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1"/><circle cx="9.5" cy="7.5" r="3.5"/><path d="M21 19v-1a4 4 0 0 0-3-3.87M15.5 4.13a3.5 3.5 0 0 1 0 6.75"/>'),
   kanban: I('<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 7v7M12 7v4M16 7v9"/>'),
@@ -372,7 +373,11 @@ function popMenu(anchor, items) {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { if (popClose) popClose(); else if (modalStack.length) modalStack[modalStack.length - 1](); }
 });
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+/* En iPhone/iPad las descargas sacan al usuario de la app (pantalla negra al volver): se abren en el visor interno con Compartir/Guardar */
+function savePDF(doc, name) { if (IS_IOS) return fileViewer(doc.output('blob'), name); doc.save(name); }
 function download(filename, blob) {
+  if (IS_IOS && typeof fileViewer === 'function') return fileViewer(blob, filename);
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename;
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
 }
@@ -2210,7 +2215,7 @@ async function generatePDF() {
   try {
     const doc = await makePDF(R);
     const name = `${(R.folio || 'Reporte').replace(/[^\w\-]+/g, '_')}.pdf`;
-    doc.save(name);
+    savePDF(doc, name);
     toast('PDF generado: ' + name);
   } catch (err) { console.error(err); toast(err.message || 'Error al generar el PDF', true); }
   finally { repBusy = false; if (btn) { btn.disabled = false; btn.lastChild.textContent = 'Generar PDF'; } }
@@ -3691,7 +3696,7 @@ async function fiscalPDF(o) {
     await loadPdfFonts();
     const doc = buildFiscalPDF(R0, { jsPDF: window.jspdf.jsPDF, logos: window.AGIS_LOGOS, fonts: window.AGIS_PDF_FONTS });
     const name = `TRIDI MX Reporte fiscal ${periodo}`.replace(/[^\w\-. ]+/g, '_') + '.pdf';
-    doc.save(name); toast('PDF generado: ' + name);
+    savePDF(doc, name); toast('PDF generado: ' + name);
   } finally { Object.assign(FS, saved); }
 }
 function exportFiscal() {
@@ -4801,6 +4806,80 @@ function segBoard() {
   });
 }
 
+/* ================= Visor de archivos dentro de la app =================
+   En iPhone (app instalada en inicio) abrir un PDF navegaba fuera de la app y al volver quedaba la pantalla negra.
+   Ahora los adjuntos de correo y documentos (/api/docs) se abren aquí: PDF con pdf.js, imágenes y texto; lo demás se comparte o descarga. */
+let pdfjsP = null;
+function loadPdfJs() {
+  if (!pdfjsP) pdfjsP = import('/vendor/pdfjs/pdf.min.mjs').then(lib => { lib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.mjs'; return lib; }).catch(e => { pdfjsP = null; throw new Error('No se pudo cargar el visor de PDF'); });
+  return pdfjsP;
+}
+function sniffKind(name, bytes) {
+  const ext = (/\.([a-z0-9]+)$/i.exec(name || '') || [])[1]?.toLowerCase() || '';
+  const h = String.fromCharCode(...bytes.slice(0, 8));
+  if (h.startsWith('%PDF') || ext === 'pdf') return { k: 'pdf', mime: 'application/pdf' };
+  if (/^\x89PNG/.test(h) || ext === 'png') return { k: 'img', mime: 'image/png' };
+  if (/^\xff\xd8\xff/.test(h) || /^jpe?g$/.test(ext)) return { k: 'img', mime: 'image/jpeg' };
+  if (/^GIF8/.test(h) || ext === 'gif') return { k: 'img', mime: 'image/gif' };
+  if (/^RIFF/.test(h) && ext === 'webp' || ext === 'webp') return { k: 'img', mime: 'image/webp' };
+  if (['xml', 'txt', 'csv', 'json', 'log'].includes(ext) || h.startsWith('<?xml')) return { k: 'txt', mime: ext === 'csv' ? 'text/csv' : ext === 'json' ? 'application/json' : 'text/plain' };
+  const M = { doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', zip: 'application/zip' };
+  return { k: 'other', mime: M[ext] || 'application/octet-stream' };
+}
+async function fileViewer(url, name) {
+  const ov = document.createElement('div'); ov.className = 'fv'; ov.setAttribute('role', 'dialog');
+  ov.innerHTML = `<div class="fv-bar"><button class="fv-btn" data-fvx aria-label="Cerrar">${ICON.x}</button><b class="fv-name">${esc(name || 'Archivo')}</b><span class="fv-acts"></span></div><div class="fv-body"><div class="fv-msg">Cargando…</div></div>`;
+  document.body.appendChild(ov); document.body.classList.add('fv-open');
+  let objUrl = '', closed = false;
+  const close = () => { if (closed) return; closed = true; ov.remove(); document.body.classList.remove('fv-open'); if (objUrl) setTimeout(() => URL.revokeObjectURL(objUrl), 1000); document.removeEventListener('keydown', key); window.removeEventListener('popstate', pop); if (history.state && history.state.fv) history.back(); };
+  const key = e => { if (e.key === 'Escape') close(); };
+  const pop = () => { if (!closed) { closed = true; ov.remove(); document.body.classList.remove('fv-open'); document.removeEventListener('keydown', key); window.removeEventListener('popstate', pop); } };
+  document.addEventListener('keydown', key); history.pushState({ fv: 1 }, ''); window.addEventListener('popstate', pop);
+  ov.querySelector('[data-fvx]').onclick = close;
+  const body = ov.querySelector('.fv-body'), msg = t => { body.innerHTML = `<div class="fv-msg">${t}</div>`; };
+  try {
+    let buf;
+    if (url instanceof Blob) buf = new Uint8Array(await url.arrayBuffer());
+    else {
+      const r = await fetch(url, { credentials: 'same-origin' });
+      if (r.status === 401) { close(); return sessionExpired(); }
+      if (!r.ok) throw new Error(r.status === 404 || r.status === 410 ? 'El archivo ya no existe' : 'No se pudo abrir el archivo');
+      buf = new Uint8Array(await r.arrayBuffer());
+    }
+    const kind = sniffKind(name, buf);
+    const blob = new Blob([buf], { type: kind.mime }); objUrl = URL.createObjectURL(blob);
+    const file = new File([blob], name || 'archivo', { type: kind.mime });
+    const canShare = navigator.canShare && navigator.canShare({ files: [file] });
+    ov.querySelector('.fv-acts').innerHTML = `${canShare ? `<button class="fv-btn" data-fvsh title="Compartir / guardar">${ICON.share}<span>Compartir</span></button>` : ''}<a class="fv-btn" href="${objUrl}" download="${esc(name || 'archivo')}" title="Descargar">${ICON.download}<span>Descargar</span></a>`;
+    const sh = ov.querySelector('[data-fvsh]'); if (sh) sh.onclick = () => navigator.share({ files: [file], title: name }).catch(() => {});
+    if (closed) return;
+    if (kind.k === 'img') { body.innerHTML = `<img class="fv-img" src="${objUrl}" alt="${esc(name || '')}">`; return; }
+    if (kind.k === 'txt') { const t = new TextDecoder('utf-8').decode(buf); body.innerHTML = `<pre class="fv-pre">${esc(t.length > 400000 ? t.slice(0, 400000) + '\n…' : t)}</pre>`; return; }
+    if (kind.k !== 'pdf') { msg(`${ICON.receipt}<b>${esc(name || 'Archivo')}</b><span>Este tipo de archivo no se puede ver aquí.</span><span>${canShare ? 'Usa «Compartir» para abrirlo en otra app o guardarlo en Archivos.' : 'Usa «Descargar».'}</span>`); return; }
+    const lib = await loadPdfJs(); if (closed) return;
+    const pdf = await lib.getDocument({ data: buf, isEvalSupported: false }).promise; if (closed) return;
+    body.innerHTML = `<div class="fv-pages"></div><div class="fv-count">${pdf.numPages} página${pdf.numPages > 1 ? 's' : ''}</div>`;
+    const pages = body.querySelector('.fv-pages'), W = Math.min(body.clientWidth - 16, 980), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    for (let i = 1; i <= Math.min(pdf.numPages, 60); i++) {
+      if (closed) return;
+      const pg = await pdf.getPage(i), vp0 = pg.getViewport({ scale: 1 }), sc = W / vp0.width, vp = pg.getViewport({ scale: sc * dpr });
+      const cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height; cv.style.width = Math.round(vp.width / dpr) + 'px'; cv.style.height = Math.round(vp.height / dpr) + 'px';
+      pages.appendChild(cv);
+      await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+    }
+    if (pdf.numPages > 60) pages.insertAdjacentHTML('beforeend', '<div class="fv-msg">Se muestran las primeras 60 páginas. Descárgalo para verlo completo.</div>');
+  } catch (e) { if (!closed) msg(`<b>${esc(e.message)}</b>`); }
+}
+/* Intercepta enlaces a adjuntos y documentos para abrirlos en el visor */
+document.addEventListener('click', e => {
+  const a = e.target.closest && e.target.closest('a[href]'); if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  const href = a.getAttribute('href');
+  if (!/^\/api\/(docs\/[a-f0-9]+|mail\/msg\/[^/]+\/att\/\d+)$/.test(href)) return;
+  e.preventDefault();
+  const name = a.dataset.name || (a.querySelector('b') && a.querySelector('b').textContent) || a.getAttribute('title') || a.textContent.trim() || 'archivo';
+  fileViewer(href, name.trim().slice(0, 140));
+});
+
 /* ================= Respaldos (solo admin) ================= */
 async function apiJ(path, method = 'GET', body) {
   const r = await fetch(path, { method, credentials: 'same-origin', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -5409,7 +5488,7 @@ async function generateBudgetPDF() {
   if (!saveBudget(false)) return;
   budBusy = true;
   const btn = $('[data-act=bpdf]'); if (btn) { btn.disabled = true; btn.lastChild.textContent = 'Generando…'; }
-  try { (await makeBudgetPDF(PB)).save(budgetFile(PB.folio)); toast('PDF generado: ' + budgetFile(PB.folio)); }
+  try { savePDF(await makeBudgetPDF(PB), budgetFile(PB.folio)); toast('PDF generado: ' + budgetFile(PB.folio)); }
   catch (e) { console.error(e); toast(e.message || 'Error al generar el PDF', true); }
   finally { budBusy = false; if (btn) { btn.disabled = false; btn.lastChild.textContent = 'Generar PDF'; } }
 }
@@ -5439,7 +5518,7 @@ function budgetMenu(btn) {
   popMenu(btn, [
     { label: 'Abrir / editar', icon: 'open', run: () => openBudget(id) },
     { label: 'Seguimiento…', icon: 'pulse', run: () => segDialog(id) },
-    { label: 'Descargar PDF', icon: 'download', run: async () => { try { (await makeBudgetPDF(b.data)).save(budgetFile(b.folio)); } catch (e) { toast(e.message || 'Error al generar el PDF', true); } } },
+    { label: 'Descargar PDF', icon: 'download', run: async () => { try { savePDF(await makeBudgetPDF(b.data), budgetFile(b.folio)); } catch (e) { toast(e.message || 'Error al generar el PDF', true); } } },
     ...(can('correo') ? [{ label: 'Enviar por correo', icon: 'inbox', run: () => emailBudget(b) }] : []),
     ...(can('cobranza') ? [{ label: cobMap()[id] ? 'Ver en Cobranza' : 'Aprobado · enviar a Cobranza', icon: 'wallet', run: () => guardBudget(() => { if (!cobMap()[id]) { addToCobranza(id); toast('Agregado a Cobranza'); } go('cobranza'); setTimeout(() => cobDetail(id), 80); }) }] : []),
     ...(can('proyectos') ? [{ label: b.proyectoId && Store.data.proyectos.some(x => x.id === b.proyectoId) ? 'Ver proyecto' : 'Convertir en proyecto', icon: 'folder', run: () => guardBudget(() => projectFromBudget(b)) }] : []),

@@ -1,5 +1,10 @@
 # TRIDI MX · Gestor (v6.6)
 
+## Novedades v7.2 — Visor de archivos (arregla pantalla negra en iPhone)
+- Adjuntos de correo, documentos de proyectos/facturas y comprobantes se abren en un visor dentro de la app (PDF con pdf.js, imágenes, XML/texto) con botones Compartir (iOS: guardar en Archivos, abrir en otra app) y Descargar. Botón atrás / gesto de regreso cierra el visor.
+- En iPhone/iPad los PDF generados (presupuestos, reporte fiscal, reportes) y los CSV también abren en el visor en lugar de salir de la app.
+- pdf.js 4.10 incluido en `public/vendor/pdfjs` (sin CDN).
+
 ## Novedades v7.1 — Máquinas en Inventario
 - Inventario › pestaña **Máquinas**: agregar, editar y eliminar máquinas (requiere permiso de Control Producción; se guardan en la misma configuración que usa el programador y la pantalla del taller). Marcar en mantenimiento.
 - Datos de compra por máquina: costo, fecha, proveedor, número de serie; opción de **registrar la compra como gasto en Fiscal** (Equipo y mantenimiento), que se actualiza si cambias el costo.
