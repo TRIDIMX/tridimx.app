@@ -5231,12 +5231,13 @@ function renderPresupuesto(stage) {
         </div>
       </div>
       <div class="card recent">
-        <div class="bud-h"><b style="font-size:14px">Presupuestos guardados</b><button class="btn sm ghost" data-act="bsegb">${ICON.pulse}Seguimiento</button></div>
-        <div class="rep-list" id="budList"></div>
+        <div class="bud-h"><button type="button" class="bud-tog" data-act="btog" aria-expanded="false"><b style="font-size:14px">Presupuestos guardados</b><span class="badge" id="budCount"></span><span class="bud-chev">${ICON.down}</span></button><button class="btn sm ghost" data-act="bsegb">${ICON.pulse}Seguimiento</button></div>
+        <div class="bud-body"><div class="search bud-search">${ICON.search}<input class="input" id="budQ" placeholder="Buscar folio o cliente…"></div><div class="rep-list" id="budList"></div></div>
       </div>
     </aside>
   </section>`;
   const root = $('#presupuesto');
+  $('#budQ').addEventListener('input', debounce(drawBudgets, 150));
   $$('[data-b]', root).forEach(el => { el.value = PB[el.dataset.b] ?? ''; });
   $$('[data-bchk]', root).forEach(el => { el.checked = !!PB[el.dataset.bchk]; });
   root.addEventListener('input', e => {
@@ -5267,6 +5268,7 @@ function renderPresupuesto(stage) {
     if (a === 'bsave') return saveBudget(true);
     if (a === 'bnew') return resetBudget();
     if (a === 'bimport') return importBudgetPick();
+    if (a === 'btog') { const c = e.target.closest('.card.recent'), on = !c.classList.contains('open'); c.classList.toggle('open', on); e.target.closest('[data-act]').setAttribute('aria-expanded', on); if (on) setTimeout(() => c.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); return; }
     const od = e.target.closest('[data-odel]'); if (od) { PB.observaciones.splice(+od.dataset.odel, 1); drawObs(); saveBudgetDraft(); return; }
     const pe = e.target.closest('[data-pedit]'); if (pe) return partForm(+pe.dataset.pedit);
     const pd = e.target.closest('[data-pdel]'); if (pd) return delPart(+pd.dataset.pdel);
@@ -5497,12 +5499,15 @@ async function resetBudget() {
 }
 function drawBudgets() {
   const el = $('#budList'); if (!el) return;
-  el.innerHTML = Store.data.presupuestos.length ? Store.data.presupuestos.map(b => `
+  const cnt = $('#budCount'); if (cnt) cnt.textContent = Store.data.presupuestos.length;
+  const q = normKey(($('#budQ') || {}).value || '');
+  const list = Store.data.presupuestos.filter(b => !q || normKey([b.folio, b.clienteNombre, b.titulo].join(' ')).includes(q));
+  el.innerHTML = list.length ? list.map(b => `
     <div class="rep-item">
       <span class="est" style="background:#e6f8f3;color:#1a8f79">${ICON.cash.replace('width="20" height="20"', 'width="15" height="15"')}</span>
       <div class="info" data-bopen="${b.id}" style="cursor:pointer"><b>${esc(b.folio || 'Sin folio')}</b><small>${fmtDate(b.fecha)} · ${esc(b.clienteNombre || '')} · $${AGIS_money(b.total)} ${esc(b.moneda || '')}</small><span class="bud-seg" data-bseg="${b.id}">${segPill(budSeg(b).k)}</span></div>
       <button class="icon-btn" data-bmore="${b.id}">${ICON.more}</button>
-    </div>`).join('') : `<div class="meta-line" style="padding:8px">Aún no hay presupuestos guardados.</div>`;
+    </div>`).join('') : `<div class="meta-line" style="padding:8px">${q ? 'Sin resultados.' : 'Aún no hay presupuestos guardados.'}</div>`;
 }
 function openBudget(id) {
   const b = Store.data.presupuestos.find(x => x.id === id); if (!b || !b.data) return toast('El presupuesto ya no existe', true);
@@ -5510,6 +5515,7 @@ function openBudget(id) {
     PB = { ...newBudget(), ...b.data, savedId: b.id }; snapBudget(); saveBudgetDraft();
     if (current === 'presupuesto') renderPresupuesto($('#stage')); else go('presupuesto', { keepBudget: true });
     toast('Presupuesto abierto: ' + (b.folio || ''));
+    if (window.innerWidth <= 1100) window.scrollTo({ top: 0, behavior: 'smooth' });
   };
   if (current === 'presupuesto' && PB && PB.savedId !== id) guardBudget(doOpen); else if (current === 'presupuesto' && PB && PB.savedId === id) { renderPresupuesto($('#stage')); } else doOpen();
 }

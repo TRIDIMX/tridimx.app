@@ -1,5 +1,9 @@
 # TRIDI MX · Gestor (v6.6)
 
+## Novedades v7.3
+- Presupuesto en celular/tableta: «Presupuestos guardados» ya se muestra (antes estaba oculto); se despliega tocando el encabezado y muestra cuántos hay.
+- Búsqueda por folio o cliente en la lista de presupuestos guardados.
+
 ## Novedades v7.2 — Visor de archivos (arregla pantalla negra en iPhone)
 - Adjuntos de correo, documentos de proyectos/facturas y comprobantes se abren en un visor dentro de la app (PDF con pdf.js, imágenes, XML/texto) con botones Compartir (iOS: guardar en Archivos, abrir en otra app) y Descargar. Botón atrás / gesto de regreso cierra el visor.
 - En iPhone/iPad los PDF generados (presupuestos, reporte fiscal, reportes) y los CSV también abren en el visor en lugar de salir de la app.
