@@ -1261,3 +1261,9 @@ body.fv-open{overflow:hidden}
 .bud-chev svg{width:18px;height:18px}
 .bud-search{margin-bottom:8px}
 .bud-search .input{height:36px}
+
+/* v7.4 · Cliente nuevo en presupuesto */
+.prosp-box{border:1.5px dashed #f2b37a;background:#fffaf4;border-radius:14px;padding:12px 14px}
+.prosp-h{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-bottom:8px}
+.prosp-h svg{width:18px;height:18px;color:#F26522}
+.prosp-h small{flex-basis:100%;color:var(--muted);font-size:12px}

@@ -418,7 +418,7 @@ function buildBand() { // nombre conservado: construye la barra lateral
     const html = g.items.map(item).join('');
     return html ? `<div class="sb-group">${g.t ? `<div class="sb-gt"><span>${esc(g.t)}</span></div>` : ''}${html}</div>` : '';
   }).join('');
-  markActive(); cobBadge(); budBadge(); if (can('inventario')) loadUsage().then(invBadge);
+  markActive(); cobBadge(); budBadge(); prospBadge(); if (can('inventario')) loadUsage().then(invBadge);
   if (can('correo')) fetch('/api/mail/groups', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(g => { if (g) mailBadge(g.unread); }).catch(() => {});
   if (window._sbBound) return; window._sbBound = true;
   $('#sbNav').addEventListener('click', e => {
@@ -2694,6 +2694,7 @@ function cobBadge() {
 }
 function addToCobranza(bid, opts = {}) {
   const b = budgetById(bid); if (!b) return toast('El presupuesto ya no existe', true);
+  if (b.prospecto && !b.clienteId && !opts.skipProsp) setTimeout(() => { toast('Este presupuesto tiene un cliente sin registrar'); prospDecide(bid); }, 300);
   const m = cobMap();
   if (!m[bid]) m[bid] = { alta: todayISO(), metodo: 'PUE', factura: true, vence: opts.vence || todayISO(), pagos: [], by: ME.username };
   Store.save('cobranza'); cobBadge();
@@ -3212,7 +3213,7 @@ function composeMail(o) {
 }
 /* Enviar un presupuesto guardado por correo (desde Presupuesto) */
 async function emailBudget(b) {
-  const c = Store.data.clientes.find(x => x.id === b.clienteId) || {};
+  const c = Store.data.clientes.find(x => x.id === b.clienteId) || (b.prospecto ? { nombre: b.prospecto.nombre, email: b.prospecto.email, telefono: b.prospecto.telefono } : {});
   try {
     const doc = await makeBudgetPDF(b.data);
     composeMail({
@@ -4698,14 +4699,7 @@ function budSeg(b) {
   return { k, dias, s, auto: auto && s.estado !== 'rechazado' };
 }
 const budPend = () => Store.data.presupuestos.filter(b => budSeg(b).k === 'seguimiento');
-function budBadge() {
-  const el = $('.sb-item[data-mod=presupuesto]'); if (!el) return;
-  const n = can('presupuesto') ? budPend().length : 0;
-  let bd = el.querySelector('.sb-badge');
-  if (!n) { if (bd) bd.remove(); return; }
-  if (!bd) { bd = document.createElement('span'); bd.className = 'sb-badge'; el.appendChild(bd); }
-  bd.textContent = n; bd.title = `${n} presupuesto${n > 1 ? 's' : ''} por dar seguimiento`;
-}
+function budBadge() { prospBadge(); }
 function markBudgetSent(b) {
   const s = b.seg = b.seg || {};
   if (s.estado === 'aceptado' || s.estado === 'rechazado') return;
@@ -4880,6 +4874,107 @@ document.addEventListener('click', e => {
   fileViewer(href, name.trim().slice(0, 140));
 });
 
+/* ================= Presupuestos a clientes no registrados (prospectos) =================
+   PB.prospecto = { nombre, empresa, email, telefono, rfc } mientras no exista en Clientes.
+   Al guardar se pregunta: dar de alta, ligar a un cliente existente, o decidir después (aviso en campana, Monitor y la lista). */
+function prospSync() { const p = PB.prospecto || {}; PB.clienteNombre = (p.empresa || p.nombre || '').trim(); PB.clienteRfc = (p.rfc || '').trim(); if (p.rfc && !RFC_GENERICOS.includes(p.rfc) && RFC_RE.test(p.rfc)) { PB.personaMoral = p.rfc.length === 12; const ck = $('[data-bchk=personaMoral]'); if (ck) ck.checked = PB.personaMoral; drawBudgetTotals(); } }
+function drawProsp(focus) {
+  const box = $('#prospBox'); if (!box) return;
+  const on = !!(PB.prospecto && !PB.clienteId); box.hidden = !on;
+  if (!on) return;
+  $$('[data-pr]', box).forEach(el => { el.value = PB.prospecto[el.dataset.pr] || ''; });
+  if (focus) $('[data-pr=nombre]', box).focus();
+}
+const prospPend = () => Store.data.presupuestos.filter(b => b.prospecto && !b.clienteId);
+function prospBadge() { /* aviso del menú Presupuesto: seguimiento + clientes sin registrar */
+  const el = $('.sb-item[data-mod=presupuesto]'); if (!el) return;
+  const n = can('presupuesto') ? budPend().length + prospPend().length : 0;
+  let bd = el.querySelector('.sb-badge');
+  if (!n) { if (bd) bd.remove(); return; }
+  if (!bd) { bd = document.createElement('span'); bd.className = 'sb-badge'; el.appendChild(bd); }
+  bd.textContent = n; bd.title = [budPend().length && `${budPend().length} por dar seguimiento`, prospPend().length && `${prospPend().length} con cliente sin registrar`].filter(Boolean).join(' · ');
+}
+function prospMatches(p) {
+  const em = String(p.email || '').toLowerCase().trim(), rfc = String(p.rfc || '').toUpperCase().trim(), tel = String(p.telefono || '').replace(/\D/g, '').slice(-10);
+  const tk = nameTokens([p.nombre, p.empresa].join(' '));
+  return Store.data.clientes.map(c => {
+    let sc = 0;
+    if (rfc && !RFC_GENERICOS.includes(rfc) && c.rfc === rfc) sc += 100;
+    if (em && String(c.email || '').toLowerCase().split(/[,;\s]+/).includes(em)) sc += 80;
+    if (tel.length === 10 && String(c.telefono || '').replace(/\D/g, '').slice(-10) === tel) sc += 60;
+    const ct = new Set([...nameTokens(c.nombre), ...nameTokens(c.razonSocial)]), hit = tk.filter(t => ct.has(t)).length;
+    if (hit) sc += hit * 15;
+    return { c, sc };
+  }).filter(x => x.sc >= 30).sort((a, b) => b.sc - a.sc).slice(0, 5);
+}
+async function prospNotify(b) {
+  try {
+    const dir = await Api.directory().catch(() => []);
+    const to = [...new Set([ME.username, ...dir.filter(u => u.role === 'admin' || (u.modules || []).includes('presupuesto')).map(u => u.username)])];
+    await Api.notif.send({ to, title: `Cliente por registrar · ${b.folio || 'presupuesto'}`, body: `${b.prospecto.empresa || b.prospecto.nombre}${b.prospecto.email ? ' · ' + b.prospecto.email : ''}${b.prospecto.telefono ? ' · ' + b.prospecto.telefono : ''} — decide si lo das de alta en Clientes.`, link: { type: 'budget', id: b.id } });
+    refreshNotifs();
+  } catch (e) {}
+}
+/* Liga el presupuesto (y su borrador abierto) a un cliente */
+function prospLink(b, cli) {
+  b.clienteId = cli.id; b.clienteNombre = cli.nombre; b.prospDecision = 'registrado';
+  if (b.data) { b.data.clienteId = cli.id; b.data.clienteNombre = cli.nombre; b.data.clienteRfc = cli.rfc || b.data.clienteRfc || ''; b.data.prospecto = null; }
+  const prev = b.prospecto; b.prospecto = null;
+  if (PB && PB.savedId === b.id) { PB.clienteId = cli.id; PB.clienteNombre = cli.nombre; PB.clienteRfc = cli.rfc || PB.clienteRfc; PB.prospecto = null; snapBudget(); saveBudgetDraft(); }
+  Store.save('presupuestos');
+  // quita los avisos de la campana de este presupuesto
+  NOTIFS.filter(n => n.link && n.link.type === 'budget' && n.link.id === b.id).forEach(n => Api.notif.remove(n.id).catch(() => {}));
+  NOTIFS = NOTIFS.filter(n => !(n.link && n.link.type === 'budget' && n.link.id === b.id)); drawBell(); drawNotifPanel();
+  if (current === 'presupuesto' && PB && PB.savedId === b.id) renderPresupuesto($('#stage')); else drawBudgets();
+  prospBadge();
+  return prev;
+}
+function prospDecide(id, fromSave) {
+  const b = Store.data.presupuestos.find(x => x.id === id); if (!b) return;
+  if (!b.prospecto || b.clienteId) return toast('Este presupuesto ya tiene cliente registrado');
+  const p = b.prospecto, M = prospMatches(p);
+  let mode = M.length && M[0].sc >= 60 ? 'exist' : 'alta';
+  openModal({
+    title: 'Cliente no registrado', size: 'narrow',
+    body: `<div class="imp-head">${ICON.user || ICON.cash}<div><b>${esc(p.empresa || p.nombre)}</b><small>${esc([p.empresa && p.nombre, p.email, p.telefono, p.rfc].filter(Boolean).join(' · ') || 'Sin datos de contacto')}</small></div></div>
+      <p class="meta-line" style="margin-top:10px">${fromSave ? `El presupuesto <b>${esc(b.folio || '')}</b> se guardó. ` : `Presupuesto <b>${esc(b.folio || '')}</b> · $${AGIS_money(b.total)}. `}¿Qué hacemos con este cliente?</p>
+      <div class="seg" id="prMode" style="margin:10px 0"><button type="button" data-m="alta">Dar de alta</button>${M.length ? '<button type="button" data-m="exist">Ya existe</button>' : ''}</div>
+      <div data-show="alta"><p class="meta-line">Se crea en Clientes con estos datos y queda marcado «por completar» (régimen, C.P., etc.).</p></div>
+      ${M.length ? `<div data-show="exist" class="field"><label>Ligar a</label><select class="input" id="prCli">${M.map(x => `<option value="${esc(x.c.id)}">${esc(clientLabel(x.c))}</option>`).join('')}</select><small class="meta-line">Coincidencias por RFC, correo, teléfono o nombre.</small></div>` : ''}`,
+    foot: `<button class="btn left" data-later>Decidir después</button><button class="btn primary" data-ok>${ICON.save}<span id="prOkTxt">Dar de alta</span></button>`,
+    onMount(m, close) {
+      const ui = () => { $$('#prMode [data-m]', m).forEach(x => x.classList.toggle('on', x.dataset.m === mode)); $$('[data-show]', m).forEach(x => x.style.display = x.dataset.show === mode ? '' : 'none'); m.querySelector('#prOkTxt').textContent = mode === 'exist' ? 'Ligar al cliente' : 'Dar de alta'; };
+      m.querySelector('#prMode').onclick = e => { const x = e.target.closest('[data-m]'); if (x) { mode = x.dataset.m; ui(); } }; ui();
+      m.querySelector('[data-later]').onclick = () => {
+        const first = b.prospDecision !== 'despues'; b.prospDecision = 'despues'; Store.save('presupuestos'); close(); drawBudgets(); prospBadge();
+        if (first) prospNotify(b);
+        toast('Listo: te queda el aviso en la campana y en la lista');
+      };
+      m.querySelector('[data-ok]').onclick = () => {
+        let cli;
+        if (mode === 'exist') { cli = Store.data.clientes.find(c => c.id === m.querySelector('#prCli').value); if (!cli) return; }
+        else {
+          const rfc = String(p.rfc || '').toUpperCase().trim();
+          if (rfc && !RFC_RE.test(rfc)) return toast('El RFC del cliente nuevo no tiene formato válido; corrígelo en el presupuesto o déjalo vacío', true);
+          const dup = rfc && !RFC_GENERICOS.includes(rfc) && Store.data.clientes.find(k => k.rfc === rfc);
+          if (dup) { toast(`El RFC ya es de ${dup.nombre}; se ligó a ese cliente`); cli = dup; }
+          else {
+            const now = new Date().toISOString(), nom = (p.nombre || p.empresa || '').trim();
+            const tiene = { nombre: nom, rfc, razonSocial: p.empresa || '', email: p.email || '', telefono: p.telefono || '' };
+            const falt = CLI_FIELDS.filter(x => !tiene[x.k]).map(x => x.l);
+            cli = { id: nextClientId(), creado: now, modificado: now, nombre: nom, rfc, razonSocial: p.empresa || '', regimen: '', cp: '', email: p.email || '', telefono: p.telefono || '', notas: falt.length ? `⚠ Por completar (alta desde presupuesto ${b.folio || ''}): ${falt.join(', ')}.` : `Alta desde presupuesto ${b.folio || ''}.`, porCompletar: !!falt.length, pendientes: falt, demo: false };
+            Store.data.clientes.unshift(cli); Store.save('clientes');
+          }
+        }
+        // otros presupuestos del mismo prospecto (mismo correo o nombre)
+        const same = prospPend().filter(x => x.id !== b.id && ((p.email && x.prospecto.email && x.prospecto.email.toLowerCase() === p.email.toLowerCase()) || normKey(x.prospecto.nombre) === normKey(p.nombre)));
+        prospLink(b, cli); same.forEach(x => prospLink(x, cli));
+        close(); toast(mode === 'exist' ? `Presupuesto ligado a ${cli.nombre}` : `${cli.nombre} dado de alta en Clientes${same.length ? ` · ${same.length + 1} presupuestos ligados` : ''}`);
+      };
+    }
+  });
+}
+
 /* ================= Respaldos (solo admin) ================= */
 async function apiJ(path, method = 'GET', body) {
   const r = await fetch(path, { method, credentials: 'same-origin', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -4982,6 +5077,7 @@ function monitorData() {
   activos.forEach(p => { const h = projHealth(p); if (h.k === 'bad' || h.k === 'warn') alerts.push({ lvl: h.k, t: p.nombre, d: h.l, go: () => openProject(p.id) }); });
   activos.forEach(p => { if (p.estatus === 'en_curso') { const last = projCards(p.id).reduce((a, x) => (x.card.updated || x.card.created || '') > a ? (x.card.updated || x.card.created || '') : a, p.updated || p.created || ''); if (last && daysBetween(localISO(new Date(last)), t) > 10) alerts.push({ lvl: 'warn', t: p.nombre, d: `Sin movimiento hace ${daysBetween(localISO(new Date(last)), t)} días`, go: () => openProject(p.id) }); } });
   vencidas.slice(0, 20).forEach(x => alerts.push({ lvl: 'bad', t: x.card.title, d: `Actividad vencida (${fmtShort(x.card.fecha)}) · ${x.col.name}`, go: () => openCard(x.card.id) }));
+  prospPend().forEach(b => alerts.push({ lvl: 'warn', t: b.folio, d: `Cliente sin registrar: ${b.prospecto.empresa || b.prospecto.nombre}`, go: () => prospDecide(b.id) }));
   budPend().forEach(b => alerts.push({ lvl: 'warn', t: b.folio, d: `Dar seguimiento al presupuesto${b.clienteNombre ? ' de ' + b.clienteNombre : ''}`, go: () => segDialog(b.id) }));
   if (can('inventario')) invLow().forEach(it => alerts.push({ lvl: invEstado(it) === 'agotado' ? 'bad' : 'warn', t: invLabel(it), d: `${INV_EST[invEstado(it)].l}: quedan ${fmtQty(invStock(it), it.unidad)}`, go: () => { go('inventario'); setTimeout(() => invDetail(it.id), 80); } }));
   porVencer.forEach(x => alerts.push({ lvl: 'warn', t: x.b.folio, d: x.dias === 0 ? 'Presupuesto vence hoy' : `Presupuesto vence en ${x.dias} día${x.dias > 1 ? 's' : ''}`, go: () => openBudget(x.b.id) }));
@@ -5181,10 +5277,20 @@ function renderPresupuesto(stage) {
             <div class="field"><label title="Opcional: iniciales del folio">Prefijo</label><input class="input mono" data-b="prefijo" maxlength="4" placeholder="Auto"></div>
             <div class="field"><label>Moneda</label><div class="seg" id="curSeg"><button type="button" data-cur="MXN">Pesos (MXN)</button><button type="button" data-cur="USD">Dólares (USD)</button></div></div>
           </div>
-          <div class="field"><label>Cliente <span class="req">*</span></label><select class="input" data-b="clienteId"><option value="">Seleccionar cliente…</option>${clientes.map(c => `<option value="${esc(c.id)}">${esc(clientLabel(c))}</option>`).join('')}</select></div>
+          <div class="field"><label>Cliente <span class="req">*</span></label><select class="input" data-b="clienteId"><option value="">Seleccionar cliente…</option><option value="__nuevo">＋ Cliente nuevo (sin registrar)</option>${clientes.map(c => `<option value="${esc(c.id)}">${esc(clientLabel(c))}</option>`).join('')}</select></div>
           <div class="field"><label>Proyecto <span class="req">*</span></label><input class="input" data-b="obra" placeholder="Ej. PROMOCIONALES DEWA"></div>
           <div class="field"><label>Fecha <span class="req">*</span></label><input class="input" type="date" data-b="fecha"></div>
           <div class="field"><label>Vigencia hasta <span class="req">*</span></label><input class="input" type="date" data-b="vigenciaHasta"></div>
+          <div class="field span2 prosp-box" id="prospBox" hidden>
+            <div class="prosp-h">${ICON.user || ''}<b>Cliente nuevo</b><small>Se guarda solo en este presupuesto. Al guardar decides si lo das de alta en Clientes o lo dejas para después.</small></div>
+            <div class="grid2">
+              <div class="field"><label>Nombre / contacto <span class="req">*</span></label><input class="input" data-pr="nombre" maxlength="100" placeholder="Ej. Ernesto Díaz"></div>
+              <div class="field"><label>Empresa / razón social</label><input class="input" data-pr="empresa" maxlength="140"></div>
+              <div class="field"><label>Correo</label><input class="input" type="email" data-pr="email" maxlength="120"></div>
+              <div class="field"><label>Teléfono / WhatsApp</label><input class="input" type="tel" data-pr="telefono" maxlength="30"></div>
+              <div class="field"><label>RFC</label><input class="input mono" data-pr="rfc" maxlength="13" placeholder="Opcional"></div>
+            </div>
+          </div>
           <div class="field span2"><label>Lugar</label><input class="input" data-b="lugar"></div>
           <div class="field span2"><label class="tq-check"><input type="checkbox" data-bchk="personaMoral"><span>El cliente es <b>persona moral</b> · aplicar retención de ISR ${RET_ISR_RESICO}% (RESICO)</span></label></div>
         </div>
@@ -5238,6 +5344,8 @@ function renderPresupuesto(stage) {
   </section>`;
   const root = $('#presupuesto');
   $('#budQ').addEventListener('input', debounce(drawBudgets, 150));
+  $$('[data-pr]', root).forEach(el => el.addEventListener('input', () => { PB.prospecto = PB.prospecto || {}; PB.prospecto[el.dataset.pr] = el.dataset.pr === 'rfc' ? el.value.toUpperCase().trim() : el.value; el.classList.remove('invalid'); prospSync(); saveBudgetDraft(); }));
+  if (PB.prospecto && !PB.clienteId) { const sel = $('[data-b=clienteId]', root); setTimeout(() => { sel.value = '__nuevo'; drawProsp(); }, 0); }
   $$('[data-b]', root).forEach(el => { el.value = PB[el.dataset.b] ?? ''; });
   $$('[data-bchk]', root).forEach(el => { el.checked = !!PB[el.dataset.bchk]; });
   root.addEventListener('input', e => {
@@ -5252,6 +5360,8 @@ function renderPresupuesto(stage) {
   });
   root.addEventListener('change', e => {
     const k = e.target.dataset.b;
+    if (k === 'clienteId' && e.target.value === '__nuevo') { PB.clienteId = ''; PB.prospecto = PB.prospecto || { nombre: '', empresa: '', email: '', telefono: '', rfc: '' }; prospSync(); drawProsp(true); saveBudgetDraft(); return; }
+    if (k === 'clienteId' && e.target.value) { PB.prospecto = null; drawProsp(); }
     if (k === 'clienteId') { const c = Store.data.clientes.find(x => x.id === e.target.value); PB.clienteNombre = c ? c.nombre : ''; PB.clienteRfc = c ? (c.rfc || '') : ''; if (c && c.rfc && !RFC_GENERICOS.includes(c.rfc)) { PB.personaMoral = c.rfc.length === 12; const ck = $('[data-bchk=personaMoral]'); if (ck) ck.checked = PB.personaMoral; drawBudgetTotals(); } saveBudgetDraft(); }
     if (k === 'fecha' && PB.fecha) { PB.vigenciaHasta = addDaysISO(PB.fecha, VIGENCIA_DIAS); $('[data-b=vigenciaHasta]').value = PB.vigenciaHasta; saveBudgetDraft(); }
     const ck = e.target.dataset.bchk; if (ck) { PB[ck] = e.target.checked; saveBudgetDraft(); drawBudgetTotals(); }
@@ -5273,6 +5383,7 @@ function renderPresupuesto(stage) {
     const pe = e.target.closest('[data-pedit]'); if (pe) return partForm(+pe.dataset.pedit);
     const pd = e.target.closest('[data-pdel]'); if (pd) return delPart(+pd.dataset.pdel);
     const pu = e.target.closest('[data-pup]'); if (pu) { const i = +pu.dataset.pup; if (i > 0) { [PB.partidas[i - 1], PB.partidas[i]] = [PB.partidas[i], PB.partidas[i - 1]]; drawParts(); saveBudgetDraft(); } return; }
+    const bpr = e.target.closest('[data-bprosp]'); if (bpr) { e.stopPropagation(); return prospDecide(bpr.dataset.bprosp); }
     const bsg = e.target.closest('[data-bseg]'); if (bsg) { e.stopPropagation(); return segDialog(bsg.dataset.bseg); }
     if (e.target.closest('[data-act=bsegb]')) return segBoard();
     const bo = e.target.closest('[data-bopen]'); if (bo) return openBudget(bo.dataset.bopen);
@@ -5451,7 +5562,8 @@ async function delPart(i) {
 function validateBudget() {
   const miss = []; let first = null;
   const need = (cond, label, sel) => { if (!cond) { miss.push(label); const el = sel && $(sel); if (el) { el.classList.add('invalid'); first = first || el; } } };
-  need(PB.clienteId, 'Cliente', '[data-b=clienteId]');
+  if (PB.prospecto && !PB.clienteId) need(String(PB.prospecto.nombre || '').trim(), 'Nombre del cliente nuevo', '[data-pr=nombre]');
+  else need(PB.clienteId, 'Cliente', '[data-b=clienteId]');
   need(String(PB.obra || '').trim(), 'Proyecto', '[data-b=obra]');
   need(PB.fecha, 'Fecha', '[data-b=fecha]');
   need(PB.vigenciaHasta, 'Vigencia hasta', '[data-b=vigenciaHasta]');
@@ -5467,15 +5579,18 @@ function saveBudget(notify) {
   if (!String(PB.folio || '').trim()) { PB.folio = suggestBudgetFolio(); const el = $('[data-b=folio]'); if (el) el.value = PB.folio; }
   const c = Store.data.clientes.find(x => x.id === PB.clienteId); if (c) { PB.clienteNombre = c.nombre; PB.clienteRfc = c.rfc || ''; }
   const t = AGIS_budgetTotals(PB);
-  const rec = { id: PB.savedId || uid(), folio: PB.folio, fecha: PB.fecha, vigenciaHasta: PB.vigenciaHasta, clienteId: PB.clienteId, clienteNombre: PB.clienteNombre, titulo: PB.obra, subtotal: t.subtotal, iva: t.iva, retIsr: t.retIsr, total: t.total, moneda: PB.moneda, updated: new Date().toISOString(), by: ME.username, data: null };
+  if (PB.clienteId) PB.prospecto = null; else if (PB.prospecto) prospSync();
+  const rec = { id: PB.savedId || uid(), folio: PB.folio, fecha: PB.fecha, vigenciaHasta: PB.vigenciaHasta, clienteId: PB.clienteId, clienteNombre: PB.clienteNombre, titulo: PB.obra, prospecto: PB.prospecto ? { ...PB.prospecto } : null, subtotal: t.subtotal, iva: t.iva, retIsr: t.retIsr, total: t.total, moneda: PB.moneda, updated: new Date().toISOString(), by: ME.username, data: null };
   const old = Store.data.presupuestos.find(x => x.id === rec.id);
   if (old && old.proyectoId) rec.proyectoId = old.proyectoId;
   if (old && old.seg) rec.seg = old.seg;
+  if (rec.prospecto && old && old.prospDecision) rec.prospDecision = old.prospDecision;
   PB.savedId = rec.id; rec.data = { ...PB };
   const i = Store.data.presupuestos.findIndex(x => x.id === rec.id);
   if (i >= 0) Store.data.presupuestos[i] = rec; else Store.data.presupuestos.unshift(rec);
-  Store.save('presupuestos'); saveBudgetDraft(); drawBudgets(); snapBudget();
+  Store.save('presupuestos'); saveBudgetDraft(); drawBudgets(); snapBudget(); prospBadge();
   if (notify) toast('Presupuesto guardado');
+  if (rec.prospecto && !rec.prospDecision) setTimeout(() => prospDecide(rec.id, true), 250);
   return true;
 }
 async function makeBudgetPDF(d) {
@@ -5505,7 +5620,7 @@ function drawBudgets() {
   el.innerHTML = list.length ? list.map(b => `
     <div class="rep-item">
       <span class="est" style="background:#e6f8f3;color:#1a8f79">${ICON.cash.replace('width="20" height="20"', 'width="15" height="15"')}</span>
-      <div class="info" data-bopen="${b.id}" style="cursor:pointer"><b>${esc(b.folio || 'Sin folio')}</b><small>${fmtDate(b.fecha)} · ${esc(b.clienteNombre || '')} · $${AGIS_money(b.total)} ${esc(b.moneda || '')}</small><span class="bud-seg" data-bseg="${b.id}">${segPill(budSeg(b).k)}</span></div>
+      <div class="info" data-bopen="${b.id}" style="cursor:pointer"><b>${esc(b.folio || 'Sin folio')}</b><small>${fmtDate(b.fecha)} · ${esc(b.clienteNombre || '')} · $${AGIS_money(b.total)} ${esc(b.moneda || '')}</small><span class="bud-seg" data-bseg="${b.id}">${segPill(budSeg(b).k)}</span>${b.prospecto && !b.clienteId ? `<span class="bud-seg" data-bprosp="${b.id}"><span class="cob-pill" style="--cc:#b45309;--cb:#fff4e5">Cliente por registrar</span></span>` : ''}</div>
       <button class="icon-btn" data-bmore="${b.id}">${ICON.more}</button>
     </div>`).join('') : `<div class="meta-line" style="padding:8px">${q ? 'Sin resultados.' : 'Aún no hay presupuestos guardados.'}</div>`;
 }
@@ -5754,7 +5869,7 @@ async function onNotifClick(e) {
     NOTIFS = []; drawBell(); drawNotifPanel(); Api.notif.clear().catch(() => {}); return;
   }
   const it = e.target.closest('[data-nid]');
-  if (it) { const n = NOTIFS.find(x => x.id === it.dataset.nid); closeNotifPanel(); if (n && n.link && n.link.type === 'card') openCard(n.link.id); }
+  if (it) { const n = NOTIFS.find(x => x.id === it.dataset.nid); closeNotifPanel(); if (n && n.link && n.link.type === 'card') openCard(n.link.id); else if (n && n.link && n.link.type === 'budget') { if (!Store.data.presupuestos.some(b => b.id === n.link.id)) return toast('El presupuesto ya no existe', true); prospDecide(n.link.id); } }
 }
 async function openCard(id) {
   if (!can('actividades')) return toast('No tienes acceso a Actividades', true);
