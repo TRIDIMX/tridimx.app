@@ -1,5 +1,11 @@
 # TRIDI MX · Gestor (v6.6)
 
+## Novedades v7.4 — Presupuestos a clientes no registrados
+- Presupuesto › Cliente › «＋ Cliente nuevo (sin registrar)»: nombre, empresa, correo, teléfono y RFC guardados solo en el presupuesto (salen en el PDF y en el correo).
+- Al guardar pregunta: **Dar de alta** (se crea en Clientes, marcado por completar), **Ya existe** (sugiere coincidencias por RFC, correo, teléfono o nombre y lo liga) o **Decidir después**.
+- «Decidir después» deja aviso en la campana (para administradores y usuarios de Presupuesto), en Monitor, en el menú y la etiqueta «Cliente por registrar» en la lista; al tocarla se decide.
+- Al dar de alta se ligan también los demás presupuestos del mismo prospecto. Pasar a Cobranza un presupuesto con cliente sin registrar vuelve a preguntar.
+
 ## Novedades v7.3
 - Presupuesto en celular/tableta: «Presupuestos guardados» ya se muestra (antes estaba oculto); se despliega tocando el encabezado y muestra cuántos hay.
 - Búsqueda por folio o cliente en la lista de presupuestos guardados.

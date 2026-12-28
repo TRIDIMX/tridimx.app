@@ -322,7 +322,7 @@ const server = http.createServer(async (req, res) => {
         const b = await readBody(req, 20 * 1024) || {};
         const to = [...new Set(Array.isArray(b.to) ? b.to.map(x => String(x).toLowerCase()) : [])].slice(0, 50);
         const title = String(b.title || '').trim().slice(0, 160), body = String(b.body || '').trim().slice(0, 400);
-        const link = b.link && ['card'].includes(b.link.type) ? { type: b.link.type, id: String(b.link.id || '').slice(0, 40) } : null;
+        const link = b.link && ['card', 'budget'].includes(b.link.type) ? { type: b.link.type, id: String(b.link.id || '').slice(0, 40) } : null;
         if (!to.length || !title) return send(req, res, 400, { error: 'Faltan destinatarios o título' });
         const now = new Date().toISOString(); let sent = 0;
         to.forEach(u => {
